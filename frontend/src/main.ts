@@ -4,7 +4,7 @@ import { createVuetify } from 'vuetify';
 import 'vuetify/styles';
 import '@mdi/font/css/materialdesignicons.css';
 import { createPinia } from 'pinia';
-import router from './router';
+import router from './router/index';
 
 const vuetify = createVuetify();
 

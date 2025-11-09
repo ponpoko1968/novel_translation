@@ -99,7 +99,7 @@
     </v-snackbar>
 </template>
 <script>
-import taskQueueApi from '@/api/TaskQueue';
+import taskQueueApi from '@/api/taskQueue';
 import { taskQueueStore } from '@/stores/taskQueueStore';
 
 export default {

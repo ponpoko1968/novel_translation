@@ -122,7 +122,7 @@
 </template>
 
 <script>
-import taskQueueApi from '@/api/TaskQueue';
+import taskQueueApi from '@/api/taskQueue';
 
 
 export default {
