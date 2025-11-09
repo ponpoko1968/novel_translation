@@ -1,0 +1,331 @@
+import os
+import sqlite3
+import pickle
+from typing import Optional
+from flask import Flask, render_template, request, jsonify, g, Response
+from flask_cors import CORS
+import logging
+import uuid
+import coolname
+import tinydb
+import markdown
+import sender
+import tempfile
+import shutil
+import subprocess
+import json
+import requests
+from urllib.parse import urlparse
+import httpx
+
+# ログメッセージに含める情報を指定します
+log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+
+# ハンドラーを作成し、フォーマッターを設定します
+handler = logging.StreamHandler()
+formatter = logging.Formatter(log_format)
+handler.setFormatter(formatter)
+
+# ロガーを作成し、ハンドラーを追加します
+logger = logging.getLogger()
+logger.addHandler(handler)
+logger.setLevel(logging.DEBUG)
+
+logging.basicConfig(level=logging.DEBUG)
+
+# 環境変数からSQLiteファイルのパスを取得
+DATABASE = os.getenv('DATABASE_PATH')
+
+if not DATABASE:
+    logger.error('specify DATABASE_PATH environment variable')
+    exit(-1)
+
+# 環境変数からSQLiteファイルのパスを取得
+JSON_DATABASE = os.getenv('JSON_DATABASE_PATH', 'database.json')
+
+MAIL = os.getenv('MAIL', None)
+
+# データベース接続を取得
+
+
+def get_db():
+    if 'db' not in g:
+        g.db = sqlite3.connect(DATABASE)
+        g.db.row_factory = sqlite3.Row  # 結果を辞書形式で取得
+    return g.db
+
+
+def get_json_db():
+    if 'json_db' not in g:
+        g.json_db = tinydb.TinyDB(JSON_DATABASE)
+    return g.json_db
+
+
+def startup_event(app):
+    db = get_db()
+    logging.debug("Database connection established")
+
+
+def create_app():
+    app = Flask(__name__)
+
+    with app.app_context():
+        startup_event(app)
+    CORS(app)
+    return app
+
+
+app = create_app()
+
+# アプリケーション終了時にデータベース接続を閉じる
+
+
+@app.teardown_appcontext
+def close_db(exception):
+    db = g.pop('db', None)
+    if db is not None:
+        db.close()
+
+
+@app.route('/send_epub/<string:task_id>', methods=['POST'])
+def build_markdown(task_id):
+    jsondb = get_json_db()
+    db = get_db()
+    temp_dir = tempfile.mkdtemp()
+    cursor = db.cursor()
+    title, author_name = cursor.execute(
+        "SELECT tq.title as title, tq.author AS author_name FROM task_queue tq  WHERE tq.task_id = ?",
+        (task_id, )).fetchone()
+    cursor.close()
+    try:
+        # テンポラリディレクトリにマークダウンファイルを出力
+        file_path = markdown.write_markdown_from_translated(
+            task_id, jsondb, output_dir=temp_dir)
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        css_file = os.path.join(script_dir, 'epub.css')
+        # pandocでePubに変換
+        image_path = download_image('https://picsum.photos/1024/768', temp_dir)
+
+        epub_path = os.path.join(temp_dir, f"{title}.epub")
+        cmdline = [
+            "pandoc", "-f", "markdown", file_path, "-o", epub_path,
+            "--split-level=1", "--metadata", f"title={title}", "--metadata",
+            f"author={author_name}", "--css", css_file
+        ]
+        if image_path:
+            cmdline.extend(["--epub-cover-image", image_path])
+        logging.debug(f"Running command: {' '.join(cmdline)}")
+        subprocess.run(cmdline, check=True)
+        logging.info(f"ePubファイルを生成しました: {epub_path}")
+        sender.send_email(MAIL, epub_path)
+        return jsonify({"message": "ePub file created"}), 200
+    finally:
+        # テンポラリディレクトリごと削除
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+@app.route('/result/<string:task_id>', methods=['GET'])
+def task_result(task_id):
+    db = get_json_db()
+    db.table('_default')
+    Task = tinydb.Query()
+    result = db.search(Task.task_id == task_id)
+    if result and len(result) > 0:
+        # result = '\n'.join( [x['translated'] for x in result[0]['translated']])
+        return result[0], 200
+    else:
+        return jsonify({"error": "Task not found"}), 404
+
+
+@app.route("/enqueue", methods=["POST"])
+def enqueue_task():
+    db = get_db()
+    text_url = request.json.get('url', None)
+    external_key = request.json.get('external_key', None)
+    title = request.json.get('title', None)
+    # タスクをデータベースに挿入
+    insert_query = """
+    INSERT INTO task_queue (task_order, task_id, external_key, nickname, url, status, title, scrape_method, created_at, updated_at, error)
+    VALUES ((SELECT COALESCE(MAX(task_order), 0) + 1 FROM task_queue), -- task_order
+        ?, -- task_id
+        ?, -- external_key
+        ?, -- nickname
+        ?, -- url
+        0, -- status
+        ?, -- title
+        0, -- scrape_method
+        CURRENT_TIMESTAMP, -- created_at
+        CURRENT_TIMESTAMP, -- updated_at
+        NULL -- error
+    )
+    """
+    try:
+        task_id = str(uuid.uuid4())
+        nickname = "-".join(coolname.generate(2))
+        db.execute(insert_query,
+                   (task_id, external_key, nickname, text_url, title))
+        db.commit()
+        db.close()
+        return jsonify({
+            "message": "Task enqueued",
+            "task_id": task_id,
+            "external_key": external_key,
+            "nickname": nickname
+        }), 200
+    except sqlite3.Error as e:
+        logging.error(f"Database error: {e}")
+        return jsonify({"error": "Failed to enqueue task"}), 500
+
+
+@app.route('/enqueue-raw', methods=['POST'])
+def enqueue_raw():
+    content = request.json.get('content', None)
+    title = request.json.get('title', None)
+    author = request.json.get('author', None)
+    if content is None or title is None or author is None:
+        return jsonify({"error":
+                        "content, title, and author are required"}), 400
+
+    # タスクをデータベースに挿入
+    insert_query = """
+    INSERT INTO task_queue (task_order, task_id, nickname, author, title, content, status, created_at, updated_at, scrape_method, error)
+    VALUES ((SELECT COALESCE(MAX(task_order), 0) + 1 FROM task_queue), -- task_order
+        ?, -- task_id
+        ?, -- nickname
+        ?, -- author
+        ?, -- title
+        ?, -- content
+        0, -- status
+        CURRENT_TIMESTAMP, -- created_at
+        CURRENT_TIMESTAMP, -- updated_at
+        1, -- scrape_method raw_text may be from book or other source
+        NULL -- error
+    )
+    """
+    try:
+        db = get_db()
+        task_id = str(uuid.uuid4())
+        nickname = "-".join(coolname.generate(2))
+        db.execute(insert_query, (task_id, nickname, author, title, content))
+        db.commit()
+        db.close()
+    except sqlite3.Error as e:
+        logging.error(f"Database error: {e}")
+        return jsonify({"error": "Failed to enqueue task"}), 500
+
+    return jsonify({
+        "message": "Raw Task enqueued",
+        "task_id": task_id,
+        "nickname": nickname
+    }), 200
+
+
+@app.route('/queue/tasks', methods=['GET'])
+def get_queued_tasks():
+    db = get_db()
+    query = """SELECT tq.*
+            FROM task_queue tq
+            ORDER BY tq.task_order DESC"""
+    cursor = db.execute(query)
+    rows = cursor.fetchall()
+    cursor.close()
+    db.close()
+    return jsonify([dict(row) for row in rows]), 200
+
+
+@app.route('/queue/tasks', methods=['OPTIONS'])
+def queue_tasks_options():
+    return jsonify({"message": "OK"}), 200
+
+
+@app.route('/queue/tasks', methods=['DELETE'])
+def delete_tasks():
+    db = get_db()
+    task_ids = request.json.get('task_ids', [])
+
+    # task_idsが空の場合はエラーを返す
+    if not task_ids or not isinstance(task_ids, list):
+        return jsonify({"error": "task_ids must be a non-empty list"}), 400
+
+    # プレースホルダーを生成してクエリを構築
+    placeholders = ','.join('?' for _ in task_ids)
+    delete_query = f"DELETE FROM task_queue WHERE task_id IN ({placeholders})"
+
+    try:
+        db.execute(delete_query, task_ids)
+        db.commit()
+        db.close()
+        return jsonify({
+            "message": "Tasks deleted successfully",
+            "deleted_task_ids": task_ids
+        }), 200
+    except sqlite3.Error as e:
+        logging.error(f"Database error: {e}")
+        db.close()
+        return jsonify({"error": "Failed to delete tasks"}), 500
+
+
+@app.route('/translate-text', methods=['POST'])
+def translate_text():
+    """テキストを翻訳するエンドポイント"""
+    data = request.json
+    text = data.get('text')
+    target_language = data.get('target_language', 'en')
+    response = httpx.post(
+        'http://localhost:8000/translate-raw',
+        content=text,
+        headers={"Content-Type": "text/plain"},
+        timeout=600.0,
+    )
+    jsonresponse = json.loads(response.text)
+    translation = jsonresponse['translation']
+    return jsonify({"translated_text": translation}), 200
+
+    if not text:
+        return jsonify({"error": "text is required"}), 400
+
+    try:
+        translated_text = markdown.translate_text(text, target_language)
+        return jsonify({"translated_text": translated_text}), 200
+    except Exception as e:
+        logging.error(f"Translation error: {e}")
+        return jsonify({"error": "Failed to translate text"}), 500
+
+
+def download_image(image_url: str, temp_dir: str) -> Optional[str]:
+    """指定URLから画像をダウンロードし、temp_dirに保存。保存したファイルパスを返す。"""
+    # 画像を取得してtempdirに保存
+    try:
+        # 画像をダウンロード
+        image_response = requests.get(image_url, timeout=30)
+        image_response.raise_for_status()
+
+        # URLから拡張子を推測（もしくはContent-Typeから）
+        content_type = image_response.headers.get('content-type', '')
+        if 'jpeg' in content_type or 'jpg' in content_type:
+            extension = '.jpg'
+        elif 'png' in content_type:
+            extension = '.png'
+        else:
+            extension = '.jpg'  # デフォルト
+
+        image_filename = f"random_image{extension}"
+        image_path = os.path.join(temp_dir, image_filename)
+
+        # ファイルに保存
+        with open(image_path, 'wb') as f:
+            f.write(image_response.content)
+
+        logging.info(f"画像を保存しました: {image_path}")
+        return image_path
+    except requests.RequestException as e:
+        logging.error(f"画像のダウンロードに失敗しました: {e}")
+        return None
+    except Exception as e:
+        logging.error(f"画像の保存中にエラーが発生しました: {e}")
+        return None
+
+
+if __name__ == '__main__':
+    port = int(os.getenv('PORT', 5000))  # 環境変数 PORT からポート番号を取得（デフォルトは5000）
+    app.run(debug=True, port=port)

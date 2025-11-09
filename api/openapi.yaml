@@ -1,0 +1,277 @@
+openapi: 3.0.0
+info:
+  title: Translation Manager API
+  description: Translation Manager API for translation management
+  version: 1.0.0
+  contact:
+    name: API Support
+servers:
+  - url: http://localhost:8002
+    description: Development server
+
+paths:
+
+  /send_epub/{task_id}:
+    post:
+      summary: ePub生成・送信
+      description: 翻訳済みタスクからePubファイルを生成してメール送信する
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: タスクID
+      responses:
+        '200':
+          description: ePubファイル生成・送信成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+
+  /read/{task_id}:
+    get:
+      summary: 翻訳結果表示
+      description: 翻訳済みタスクの内容をHTML形式で表示する
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: タスクID
+      responses:
+        '200':
+          description: 表示成功
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: タスクが見つからない
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+
+  /enqueue/{sid}:
+    post:
+      summary: 翻訳タスク登録
+      description: 指定した作品IDの翻訳タスクをキューに登録する
+      parameters:
+        - name: sid
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 作品ID
+      responses:
+        '200':
+          description: タスク登録成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  task_id:
+                    type: string
+                  sid:
+                    type: string
+                  nickname:
+                    type: string
+        '500':
+          description: タスク登録失敗
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+
+  /queue/tasks:
+    get:
+      summary: タスクキュー取得
+      description: 翻訳タスクキューの一覧を取得する
+      responses:
+        '200':
+          description: 取得成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    task_id:
+                      type: string
+                    story_id:
+                      type: string
+                    nickname:
+                      type: string
+                    url:
+                      type: string
+                    status:
+                      type: integer
+                    title:
+                      type: string
+                    created_at:
+                      type: string
+                      format: date-time
+                    updated_at:
+                      type: string
+                      format: date-time
+                    error:
+                      type: string
+                      nullable: true
+                    translated_synopsis:
+                      type: string
+                      nullable: true
+
+    delete:
+      summary: タスク削除
+      description: 指定したタスクIDのタスクをキューから削除する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task_ids:
+                  type: array
+                  items:
+                    type: string
+                  description: 削除するタスクIDの配列
+              required:
+                - task_ids
+      responses:
+        '200':
+          description: 削除成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  deleted_task_ids:
+                    type: array
+                    items:
+                      type: string
+        '400':
+          description: 不正なリクエスト
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '500':
+          description: 削除失敗
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+
+    options:
+      summary: CORS プリフライト
+      description: CORS プリフライトリクエスト
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+
+components:
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+    Story:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        rating:
+          type: string
+          nullable: true
+        synopsis:
+          type: string
+          nullable: true
+        reads:
+          type: integer
+          nullable: true
+        complete:
+          type: string
+          nullable: true
+        author_id:
+          type: integer
+          nullable: true
+        author_name:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    Category:
+      type: object
+      properties:
+        category_id:
+          type: integer
+        category_name:
+          type: string
+
+    StoryWord:
+      type: object
+      properties:
+        word_id:
+          type: integer
+        story_word:
+          type: string
+
+    Recommendation:
+      type: object
+      properties:
+        story_id:
+          type: string
+        title:
+          type: string
+        translated_synopsis:
+          type: string
+          nullable: true
+        translation_created_at:
+          type: string
+          format: date-time
+          nullable: true
+        author_name:
+          type: string
+        score:
+          type: number

@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const apiClient = axios.create({
-  baseURL: 'http://localhost:8002', // Flask APIのベースURL
+  baseURL: 'http://127.0.0.1:5000', // Flask APIのベースURL
   headers: {
     'Content-Type': 'application/json',
   },
@@ -19,4 +19,7 @@ export default {
   sendEpub(taskId) {
     return apiClient.post(`/send_epub/${taskId}`);
   },
+  getResult(taskId) {
+    return apiClient.get(`/result/${taskId}`);
+  }
 };

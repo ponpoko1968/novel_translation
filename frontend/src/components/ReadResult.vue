@@ -122,8 +122,8 @@
 </template>
 
 <script>
-import axios from 'axios';
-axios.defaults.baseURL = 'http://localhost:8002';
+import taskQueueApi from '@/api/TaskQueue';
+
 
 export default {
   name: 'ReadResult',
@@ -195,8 +195,7 @@ export default {
       try {
         this.loading = true;
         this.error = null;
-        
-        const response = await axios.get(`/result/${this.taskId}`);
+        const response = await taskQueueApi.getResult(this.taskId);
         this.result = response.data;
         
       } catch (err) {
