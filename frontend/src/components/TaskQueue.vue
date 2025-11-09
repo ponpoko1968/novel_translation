@@ -1,0 +1,250 @@
+<template>
+
+       <div style="margin-bottom: 1em;">
+        <v-text-field
+          v-model="searchQuery"
+          label="タイトル検索"
+          prepend-inner-icon="mdi-magnify"
+          clearable
+          hide-details
+          style="margin-bottom: 1em;"
+        />
+    </div>
+    <div style="display: flex; align-items: center;">
+      <h2 style="margin-right: 1em;">Task一覧</h2>
+      <v-btn icon @click="fetchTasks" :disabled="loading">
+        <v-icon>mdi-refresh</v-icon>
+      </v-btn>
+      <v-btn v-if="selectedTaskIds.length > 0" color="error" style="margin-left: 1em;" @click="deleteSelectedTasks">
+        <v-icon>mdi-delete</v-icon>
+        選択削除
+      </v-btn>
+    </div>
+
+    <div>
+      <div style="margin-bottom: 1em; display: flex; gap: 1em; align-items: center;">
+        <span v-for="status in statusOptions" :key="status">
+          <v-checkbox
+            v-model="selectedStatus"
+            :value="status"
+            :label="statusLabels[status]"
+            color="primary"
+            hide-details
+            dense
+            style="margin: 0;"
+          />
+        </span>
+      </div>
+
+      <v-card class="mb-4" v-for="task in filteredTasks" :key="task.id" outlined>
+        <v-card-title style="display: flex; align-items: center;">
+          <v-checkbox v-model="selectedTaskIds" :value="task.task_id" style="margin-right: 1em;" />
+         <div v-if="task.status === 200" >
+          <router-link :to="{ name: 'ReadResult', params: { taskId: task.task_id } }">
+           <span>{{ task.title }}</span>
+         </router-link>
+         </div>
+         <div v-else>
+           <p>{{ task.title }}</p>
+         </div>
+        </v-card-title>
+        <v-card-subtitle>
+           <v-chip  :color="statusColors[task.status]" :prepend-icon="statusIcons[task.status]"
+           size="large" density="comfortable">{{ statusLabels[task.status] }}</v-chip>
+        </v-card-subtitle>
+        <v-card-text>
+          <div v-if="task.status === 100 && task.total > 0">
+            <v-progress-linear
+              :model-value="(task.progress / task.total) * 100"
+              height="20"
+              color="primary"
+              striped
+            >
+              <template v-slot:default>
+                {{ Math.round((task.progress / task.total) * 100) }}%
+              </template>
+            </v-progress-linear>
+          </div>
+                   <div> {{ task.translated_synopsis }}</div>
+         <div v-if="task.status === 100">({{ task.total }})</div>
+          <div v-if="task.updated_at" style="color: #666; font-size: 0.9em; margin-top: 0.5em;">
+            更新日時: {{ formatDate(task.updated_at) }}
+          </div>
+           <v-btn v-if="task.status === 200" @click="sendEpub(task.task_id)" color="primary" size="small" style="margin-left: 1em;">
+           EPUB送信
+         </v-btn>
+
+        </v-card-text>
+      </v-card>
+    </div>
+    
+    <!-- Toast メッセージ -->
+    <v-snackbar
+      v-model="showToast"
+      :timeout="3000"
+      :color="toastColor"
+      top
+      right
+    >
+      {{ toastMessage }}
+      <template v-slot:actions>
+        <v-btn
+          color="white"
+          variant="text"
+          @click="showToast = false"
+        >
+          閉じる
+        </v-btn>
+      </template>
+    </v-snackbar>
+</template>
+<script>
+import taskQueueApi from '@/api/TaskQueue';
+import { taskQueueStore } from '@/stores/taskQueueStore';
+
+export default {
+  setup() {
+    const store = taskQueueStore();
+    return { store };
+  },
+  data() {
+    return {
+      tasks: [],
+      loading: true,
+      error: null,
+      statusOptions: [0, 100, 200, 500],
+      statusLabels: {
+        0: '未開始',
+        100: '進行中',
+        200: '完了',
+        500: 'エラー',
+      },
+      statusColors: {
+        0: 'grey',
+        100: 'blue',
+        200: 'green',
+        500: 'red',
+      },
+      statusIcons: {
+        0: 'mdi-clock-outline',
+        100: 'mdi-progress-clock',
+        200: 'mdi-check-circle-outline',
+        500: 'mdi-alert-circle-outline',
+      },
+      searchQuery: '',
+      showToast: false,
+      toastMessage: '',
+      toastColor: 'success',
+    };
+  },
+  computed: {
+    filteredTasks() {
+      let filtered = this.tasks;
+      
+      // ステータスフィルタ
+      if (this.selectedStatus.length) {
+        filtered = filtered.filter(task => this.selectedStatus.includes(task.status));
+      }
+      
+      // タイトル検索フィルタ
+      if (this.searchQuery && this.searchQuery.trim()) {
+        const query = this.searchQuery.toLowerCase();
+        filtered = filtered.filter(task => 
+          task.title && task.title.toLowerCase().includes(query)
+        );
+      }
+      
+      return filtered;
+    },
+    selectedTaskIds: {
+      get() {
+        return this.store.selectedTaskIds;
+      },
+      set(val) {
+        this.store.selectedTaskIds = val;
+      }
+    },
+    selectedStatus: {
+      get() {
+        return this.store.selectedStatus;
+      },
+      set(val) {
+        this.store.selectedStatus = val;
+      }
+    },
+  },
+  created() {
+    this.fetchTasks();
+  },
+  methods: {
+     async sendEpub(taskId) {
+      try {
+        this.loading = true;
+        await taskQueueApi.sendEpub(taskId);
+        alert('EPUB送信が完了しました');
+      } catch (err) {
+        alert('EPUB送信に失敗しました: ' + err.message);
+      } finally {
+        this.loading = false;
+      }
+    },
+    async fetchTasks() {
+      try {
+        this.loading = true;
+        const response = await taskQueueApi.getTasks();
+        this.tasks = response.data;
+      } catch (err) {
+        this.error = err.message;
+      } finally {
+        this.loading = false;
+      }
+    },
+    async deleteSelectedTasks() {
+      if (!this.selectedTaskIds.length) return;
+      this.loading = true;
+      try {
+        await taskQueueApi.deleteTasks(this.selectedTaskIds);
+        await this.fetchTasks();
+        this.selectedTaskIds = [];
+      } catch (err) {
+        this.showToastMessage('削除に失敗しました: ' + err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+    async sendEpub(taskId) {
+      try {
+        this.loading = true;
+        await taskQueueApi.sendEpub(taskId);
+        this.showToastMessage('EPUB送信が完了しました', 'success');
+      } catch (err) {
+        this.showToastMessage('EPUB送信に失敗しました: ' + err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+    showToastMessage(message, color = 'success') {
+      this.toastMessage = message;
+      this.toastColor = color;
+      this.showToast = true;
+    },
+    formatDate(dateString) {
+      if (!dateString) return '';
+      
+      // UTC時刻として解釈し、ローカルタイムゾーンに変換
+      const date = new Date(dateString + (dateString.endsWith('Z') ? '' : 'Z'));
+      
+      return date.toLocaleString('ja-JP', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+      });
+    },
+  },
+  name: 'TaskQueue',
+};
+</script>
