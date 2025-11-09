@@ -143,9 +143,10 @@ def enqueue_task():
     text_url = request.json.get('url', None)
     external_key = request.json.get('external_key', None)
     title = request.json.get('title', None)
+    author = request.json.get('author', None)
     # タスクをデータベースに挿入
     insert_query = """
-    INSERT INTO task_queue (task_order, task_id, external_key, nickname, url, status, title, scrape_method, created_at, updated_at, error)
+    INSERT INTO task_queue (task_order, task_id, external_key, nickname, url, status, title, author, scrape_method, created_at, updated_at, error)
     VALUES ((SELECT COALESCE(MAX(task_order), 0) + 1 FROM task_queue), -- task_order
         ?, -- task_id
         ?, -- external_key
@@ -153,6 +154,7 @@ def enqueue_task():
         ?, -- url
         0, -- status
         ?, -- title
+        ?, -- author
         0, -- scrape_method
         CURRENT_TIMESTAMP, -- created_at
         CURRENT_TIMESTAMP, -- updated_at
@@ -163,7 +165,7 @@ def enqueue_task():
         task_id = str(uuid.uuid4())
         nickname = "-".join(coolname.generate(2))
         db.execute(insert_query,
-                   (task_id, external_key, nickname, text_url, title))
+                   (task_id, external_key, nickname, text_url, title, author))
         db.commit()
         db.close()
         return jsonify({
