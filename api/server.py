@@ -330,4 +330,4 @@ def download_image(image_url: str, temp_dir: str) -> Optional[str]:
 
 if __name__ == '__main__':
     port = int(os.getenv('PORT', 5000))  # 環境変数 PORT からポート番号を取得（デフォルトは5000）
-    app.run(debug=True, port=port)
+    app.run(debug=True, host='0.0.0.0', port=port)

@@ -1,12 +1,10 @@
-version: '3.8'
-
 services:
   api:
     build:
       context: ./api
       dockerfile: Dockerfile
     ports:
-      - "5000:5000"
+      - "5001:5000"
     environment:
       - PORT=5000
       - DATABASE_PATH=/app/data/database.db
@@ -35,10 +33,11 @@ services:
     environment:
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
+      - EXTERNAL_HOST=${TRANSLATE_SERVER_HOST:-host.docker.internal:8000}
     volumes:
       - ./data:/app/data
-    networks:
-      - app_network
+      - ./nltk_data:/root/nltk_data
+    network_mode: host
 
 networks:
   app_network:

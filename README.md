@@ -24,27 +24,70 @@
    ./init-db.sh
    ```
 
+4. 外部翻訳サーバー（localhost:8000）が起動していることを確認してください。
+
 ## 起動方法
 
 ```bash
 # すべてのサービスを起動
-docker-compose up -d
+docker compose up -d
 
 # ログを確認
-docker-compose logs -f
+docker compose logs -f
 
 # 特定のサービスのログを確認
-docker-compose logs -f api
-docker-compose logs -f frontend  
-docker-compose logs -f task_runner
+docker compose logs -f api
+docker compose logs -f frontend  
+docker compose logs -f task_runner
 ```
 
 ## アクセス
 
 - **フロントエンド**: <http://localhost:3000>
-- **API**: <http://localhost:5000>
+- **API**: <http://localhost:5001>
 
 フロントエンドからAPIへのアクセスは、Nginxのプロキシ経由で `/api/` パスを使用します。
+
+## 外部依存関係
+
+task_runnerは外部の翻訳サーバー（localhost:8000）に接続します。
+
+### 接続方法の選択
+
+1. **Host Networkモード (推奨)**:
+   - `network_mode: host` でホストネットワークを直接使用
+   - localhost:8000に直接アクセス可能
+
+2. **Bridge Networkモード**:
+   - `host.docker.internal:8000` を使用
+   - 環境変数で `TRANSLATE_SERVER_HOST=host.docker.internal:8000` を設定
+
+### トラブルシューティング
+
+**Connection Refused エラーが発生する場合**:
+
+1. ホスト側で翻訳サーバーが起動しているか確認:
+   ```bash
+   curl http://localhost:8000/translate-raw
+   ```
+
+2. `.env` ファイルで接続先を設定:
+   ```bash
+   cp .env.example .env
+   # .envファイルでTRANSLATE_SERVER_HOSTを適切に設定
+   ```
+
+3. macOS/Windows の場合:
+   ```bash
+   # .env ファイル内
+   TRANSLATE_SERVER_HOST=host.docker.internal:8000
+   ```
+
+4. Linux の場合:
+   ```bash
+   # .env ファイル内 (ホストのIPアドレスを確認して設定)
+   TRANSLATE_SERVER_HOST=192.168.1.100:8000
+   ```
 
 ## データベース
 
@@ -58,18 +101,20 @@ cd data
 sqlite3 database.db < ../api/task_ddl.sql
 cd ..
 
-# または、Docker Compose起動後にAPIコンテナ内で実行
-docker-compose exec api sqlite3 /app/data/database.db < task_ddl.sql
+```bash
+# APIコンテナ内でSQLを実行
+docker compose exec api sqlite3 /app/data/database.db < task_ddl.sql
+```
 ```
 
 ## 停止方法
 
 ```bash
 # サービスを停止
-docker-compose down
+docker compose down
 
 # ボリュームも削除する場合（注意：ホストマウントなので実際にはデータは削除されません）
-docker-compose down -v
+docker compose down -v
 ```
 
 ## 開発時
@@ -78,10 +123,10 @@ docker-compose down -v
 
 ```bash
 # 特定のサービスを再ビルド
-docker-compose build api
-docker-compose build frontend
-docker-compose build task_runner
+docker compose build api
+docker compose build frontend
+docker compose build task_runner
 
 # 再起動
-docker-compose up -d
+docker compose up -d
 ```

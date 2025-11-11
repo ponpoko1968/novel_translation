@@ -17,6 +17,25 @@ from nltk.tokenize import word_tokenize
 # 初回のみ必要（分かち書き用のデータをダウンロード）
 nltk.download('punkt')
 
+# 環境変数から翻訳サーバーのホストを取得
+TRANSLATE_SERVER_HOST = os.getenv('EXTERNAL_HOST', 'localhost:8000')
+
+def test_connection():
+    """翻訳サーバーへの接続をテストする"""
+    logger = getLogger("runner")
+    try:
+        test_url = f'http://{TRANSLATE_SERVER_HOST}/translate-raw'
+        logger.info(f"Testing connection to {test_url}")
+        response = httpx.post(test_url,
+                              content="test".encode('utf-8'),
+                              headers={"Content-Type": "text/plain"},
+                              timeout=10.0)
+        logger.info(f"Connection test successful: {response.status_code}")
+        return True
+    except Exception as e:
+        logger.error(f"Connection test failed: {e}")
+        return False
+
 
 
 def integrate_string(str_list: list[str], max_token_len: int) -> list[list[str]]:
@@ -49,6 +68,8 @@ def integrate_string(str_list: list[str], max_token_len: int) -> list[list[str]]
 
 def translate_from_url(url: str):
     logger = getLogger("runner")
+    logger.setLevel(logging.DEBUG)
+    # logger.debug("translating from url")
     result = httpx.get(url,)
     if not result.is_redirect:
         logger.error(f"URL is not reachable: {url}")
@@ -63,7 +84,7 @@ def translate_from_url(url: str):
     for paragraph in tqdm(integrated):
 
         para = '\n\n'.join(paragraph)
-        response = httpx.post('http://localhost:8000/translate-raw',
+        response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-raw',
                               content=para.encode('utf-8'),
                               headers={"Content-Type": "text/plain"},
                               timeout=600.0,
@@ -85,7 +106,7 @@ def translate(text: str):
     for paragraph in tqdm(integrated):
 
         para = '\n\n'.join(paragraph)
-        response = httpx.post('http://localhost:8000/translate-raw',
+        response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-raw',
                               content=para.encode('utf-8'),
                               headers={"Content-Type": "text/plain"},
                               timeout=600.0,
@@ -210,6 +231,15 @@ def main():
     handler.setFormatter(formatter)
     logger.addHandler(handler)
     logger.info('started.')
+    
+    # 翻訳サーバーへの接続をテスト
+    if not test_connection():
+        logger.error("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
+        logger.error(f"接続先: http://{TRANSLATE_SERVER_HOST}")
+        return -1
+    else:
+        logger.info("翻訳サーバーへの接続に成功しました。")
+
     args = parse_args()
     main_loop(args.db_path, args.json_db_path)
     logger.info('finished.')
