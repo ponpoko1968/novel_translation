@@ -114,7 +114,7 @@ def translate(text: str):
         jsonresponse = json.loads(response.text)
         translated.append({'original': para, 'translation': jsonresponse['translation']})
         progress += 1
-        yield (progress, len(paragraphs))
+        yield (progress, len(integrated))
 
     logger.setLevel(logging.INFO)
     return  translated
