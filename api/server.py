@@ -130,6 +130,20 @@ def task_result(task_id):
     db.table('_default')
     Task = tinydb.Query()
     result = db.search(Task.task_id == task_id)
+
+    db = get_db()
+    query = """SELECT tq.author as author
+            FROM task_queue tq
+            WHERE task_id = ?"""
+
+    cursor = db.execute(query, (task_id,))
+    rows = cursor.fetchall()
+    cursor.close()
+    db.close()
+
+    db_result = dict(rows[0])
+    result[0]['author'] = db_result['author']
+
     if result and len(result) > 0:
         # result = '\n'.join( [x['translated'] for x in result[0]['translated']])
         return result[0], 200
