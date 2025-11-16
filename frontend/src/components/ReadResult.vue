@@ -54,7 +54,7 @@
           <h1 class="text-h4 font-weight-bold mb-2">{{ result.title }}</h1>
           <div class="text-subtitle1 text-medium-emphasis">
             <v-icon icon="mdi-account" class="mr-1" />
-            {{ result.nickname }}
+            {{ result.author }}
           </div>
           <div class="text-caption text-medium-emphasis mt-1">
             <v-icon icon="mdi-calendar" class="mr-1" />
