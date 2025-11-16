@@ -45,11 +45,21 @@
          </router-link>
          </div>
          <div v-else>
-           <p>{{ task.title }}</p>
          </div>
+         <div v-if="task.url">  
+        <a :href="task.url" target="_blank" rel="noopener noreferrer">
+          <v-icon>mdi-book-open-variant</v-icon>
+        </a>
+        </div>
         </v-card-title>
+        <v-card-subtitle :style="{ fontSize: '20px' }">
+          {{ task.author }}
+        </v-card-subtitle>
           <div v-if="task.synopsis">
            <p :style="{ fontSize: '20px' }">{{ task.synopsis }}</p>  
+           </div>
+          <div v-if="task.synopsis">
+           <p :style="{ fontSize: '20px' }">{{ task.url }}</p>  
            </div>
         
         <v-chip  :color="statusColors[task.status]" :prepend-icon="statusIcons[task.status]"
