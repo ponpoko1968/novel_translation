@@ -23,3 +23,4 @@ CREATE TABLE task_queue (
   )
 
 );
+ALTER TABLE task_queue ADD COLUMN synopsis TEXT;

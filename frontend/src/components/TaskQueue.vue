@@ -48,10 +48,14 @@
            <p>{{ task.title }}</p>
          </div>
         </v-card-title>
-        <v-card-subtitle>
-           <v-chip  :color="statusColors[task.status]" :prepend-icon="statusIcons[task.status]"
-           size="large" density="comfortable">{{ statusLabels[task.status] }}</v-chip>
-        </v-card-subtitle>
+          <div v-if="task.synopsis">
+           <p :style="{ fontSize: '20px' }">{{ task.synopsis }}</p>  
+           </div>
+        
+        <v-chip  :color="statusColors[task.status]" :prepend-icon="statusIcons[task.status]"
+           size="large" density="comfortable">{{ statusLabels[task.status] }}
+        </v-chip>
+
         <v-card-text>
           <div v-if="task.status === 100 && task.total > 0">
             <v-progress-linear
@@ -66,7 +70,7 @@
             </v-progress-linear>
           </div>
                    <div> {{ task.translated_synopsis }}</div>
-         <div v-if="task.status === 100 && task.total > 0">({{ task.progress }}/{{ task.total }})</div>
+         <div v-if="task.status === 100">({{ task.total }})</div>
           <div v-if="task.updated_at" style="color: #666; font-size: 0.9em; margin-top: 0.5em;">
             更新日時: {{ formatDate(task.updated_at) }}
           </div>
@@ -77,7 +81,7 @@
         </v-card-text>
       </v-card>
     </div>
-
+    
     <!-- Toast メッセージ -->
     <v-snackbar
       v-model="showToast"
@@ -140,20 +144,20 @@ export default {
   computed: {
     filteredTasks() {
       let filtered = this.tasks;
-
+      
       // ステータスフィルタ
       if (this.selectedStatus.length) {
         filtered = filtered.filter(task => this.selectedStatus.includes(task.status));
       }
-
+      
       // タイトル検索フィルタ
       if (this.searchQuery && this.searchQuery.trim()) {
         const query = this.searchQuery.toLowerCase();
-        filtered = filtered.filter(task =>
+        filtered = filtered.filter(task => 
           task.title && task.title.toLowerCase().includes(query)
         );
       }
-
+      
       return filtered;
     },
     selectedTaskIds: {
@@ -230,10 +234,10 @@ export default {
     },
     formatDate(dateString) {
       if (!dateString) return '';
-
+      
       // UTC時刻として解釈し、ローカルタイムゾーンに変換
       const date = new Date(dateString + (dateString.endsWith('Z') ? '' : 'Z'));
-
+      
       return date.toLocaleString('ja-JP', {
         year: 'numeric',
         month: '2-digit',

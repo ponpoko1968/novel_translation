@@ -184,18 +184,22 @@ def enqueue_raw():
     content = request.json.get('content', None)
     title = request.json.get('title', None)
     author = request.json.get('author', None)
+    url = request.json.get('url', None)
+    synopsis = request.json.get('synopsis', None)
     if content is None or title is None or author is None:
         return jsonify({"error":
                         "content, title, and author are required"}), 400
 
     # タスクをデータベースに挿入
     insert_query = """
-    INSERT INTO task_queue (task_order, task_id, nickname, author, title, content, status, created_at, updated_at, scrape_method, error)
+    INSERT INTO task_queue (task_order, task_id, nickname, author, title, synopsis, url, content, status, created_at, updated_at, scrape_method, error)
     VALUES ((SELECT COALESCE(MAX(task_order), 0) + 1 FROM task_queue), -- task_order
         ?, -- task_id
         ?, -- nickname
         ?, -- author
         ?, -- title
+        ?, -- synopsis
+        ?, -- url
         ?, -- content
         0, -- status
         CURRENT_TIMESTAMP, -- created_at
@@ -208,7 +212,7 @@ def enqueue_raw():
         db = get_db()
         task_id = str(uuid.uuid4())
         nickname = "-".join(coolname.generate(2))
-        db.execute(insert_query, (task_id, nickname, author, title, content))
+        db.execute(insert_query, (task_id, nickname, author, title, synopsis, url, content))
         db.commit()
         db.close()
     except sqlite3.Error as e:

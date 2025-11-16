@@ -1,11 +1,15 @@
 # API Dockerfile
 FROM python:3.13-slim
 
+WORKDIR /root
+RUN mkdir .sender
+COPY .sender .sender
+
 WORKDIR /app
 
 # システムの依存関係をインストール
 RUN apt-get update && apt-get install -y \
-    sqlite3 \
+    sqlite3 pandoc\
     && rm -rf /var/lib/apt/lists/*
 
 # Pythonの依存関係をコピーしてインストール
