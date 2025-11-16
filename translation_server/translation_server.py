@@ -13,15 +13,6 @@ app = FastAPI()
 app.state.model = None
 
 
-def my_log_callback(level, message, user_data):
-    logger = getLogger("uvicorn.app")
-    logger.debug(message)
-
-
-log_callback = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_char_p,
-                                ctypes.c_void_p)(my_log_callback)
-
-
 class TranslateRequest(BaseModel):
     text: str
 
@@ -128,7 +119,7 @@ def startup_event():
 async def translate_raw(request: Request):
     global model
     global tokenizer
-    logger = getLogger("uvicorn.app")
+
     plain_text = await request.body()
     text_content = plain_text.decode('unicode_escape')
     result = translate_with_retry(text_content)
