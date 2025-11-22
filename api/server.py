@@ -200,7 +200,7 @@ def download_md(task_id):
     temp_dir = tempfile.mkdtemp()
     cursor = db.cursor()
     
-    # タスクIDからタイトルと著者名を取得
+    # タスクIDからタイトルを取得
     result = cursor.execute(
         "SELECT tq.title AS title FROM task_queue tq WHERE tq.task_id = ?",
         (task_id, )).fetchone()
@@ -210,7 +210,7 @@ def download_md(task_id):
         shutil.rmtree(temp_dir, ignore_errors=True)
         return jsonify({"error": "Task not found"}), 404
     
-    title = result
+    title = result['title']
     cursor.close()
     
     try:
