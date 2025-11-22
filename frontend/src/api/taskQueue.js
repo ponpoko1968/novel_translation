@@ -19,6 +19,16 @@ export default {
   sendEpub(taskId) {
     return apiClient.post(`/send_epub/${taskId}`);
   },
+  downloadEpub(taskId) {
+    const url = `${apiClient.defaults.baseURL}/download_epub/${taskId}`;
+    window.open(url, '_blank');
+    return Promise.resolve();
+  },
+  downloadMarkdown(taskId) {
+    const url = `${apiClient.defaults.baseURL}/download_md/${taskId}`;
+    window.open(url, '_blank');
+    return Promise.resolve();
+  },
   getResult(taskId) {
     return apiClient.get(`/result/${taskId}`);
   }

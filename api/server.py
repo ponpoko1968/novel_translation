@@ -192,6 +192,57 @@ def download_epub(task_id):
         logging.error(f"Error generating ePub: {e}")
         return jsonify({"error": str(e)}), 500
 
+@app.route('/download_md/<string:task_id>', methods=['GET'])
+def download_md(task_id):
+    """markdownファイルをダウンロードするエンドポイント"""
+    jsondb = get_json_db()
+    db = get_db()
+    temp_dir = tempfile.mkdtemp()
+    cursor = db.cursor()
+    
+    # タスクIDからタイトルと著者名を取得
+    result = cursor.execute(
+        "SELECT tq.title AS title FROM task_queue tq WHERE tq.task_id = ?",
+        (task_id, )).fetchone()
+    
+    if not result:
+        cursor.close()
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        return jsonify({"error": "Task not found"}), 404
+    
+    title = result
+    cursor.close()
+    
+    try:
+        # テンポラリディレクトリにマークダウンファイルを出力
+        file_path = markdown.write_markdown_from_translated(
+            task_id, jsondb, output_dir=temp_dir)
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        css_file = os.path.join(script_dir, 'epub.css')
+        md_filename = f"{title}.md"
+        
+        # ファイルを送信後にテンポラリディレクトリを削除
+        @after_this_request
+        def cleanup(response):
+            try:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            except Exception as error:
+                logging.error(f"Error removing temp directory: {error}")
+            return response
+        
+        # ePubファイルをダウンロードとして送信
+        return send_file(
+            file_path,
+            mimetype='text/markdown',
+            as_attachment=True,
+            download_name=md_filename
+        )
+        
+    except Exception as e:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        logging.error(f"Error generating ePub: {e}")
+        return jsonify({"error": str(e)}), 500
+
 
 @app.route('/result/<string:task_id>', methods=['GET'])
 def task_result(task_id):

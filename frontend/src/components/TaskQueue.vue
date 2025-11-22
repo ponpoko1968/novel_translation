@@ -41,7 +41,7 @@
           <v-checkbox v-model="selectedTaskIds" :value="task.task_id" style="margin-right: 1em;" />
          <div v-if="task.status === 200" >
           <router-link :to="{ name: 'ReadResult', params: { taskId: task.task_id } }">
-           <span>{{ task.title }}</span>
+           {{ task.title }}
          </router-link>
          </div>
          <div v-else>
@@ -84,9 +84,17 @@
           <div v-if="task.updated_at" style="color: #666; font-size: 0.9em; margin-top: 0.5em;">
             更新日時: {{ formatDate(task.updated_at) }}
           </div>
-           <v-btn v-if="task.status === 200" @click="sendEpub(task.task_id)" color="primary" size="small" style="margin-left: 1em;">
-           EPUB送信
-         </v-btn>
+          <div v-if="task.status === 200" style="margin-top: 0.5em; display: flex; gap: 0.5em;">
+            <v-btn @click="sendEpub(task.task_id)" color="primary" size="small">
+              EPUB送信
+            </v-btn>
+            <v-btn @click="downloadEpub(task.task_id)" color="success" size="small">
+              EPUBダウンロード
+            </v-btn>
+            <v-btn @click="downloadMarkdown(task.task_id)" color="info" size="small">
+              Markdownダウンロード
+            </v-btn>
+          </div>
 
         </v-card-text>
       </v-card>
@@ -233,6 +241,28 @@ export default {
         this.showToastMessage('EPUB送信が完了しました', 'success');
       } catch (err) {
         this.showToastMessage('EPUB送信に失敗しました: ' + err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+    async downloadEpub(taskId) {
+      try {
+        this.loading = true;
+        await taskQueueApi.downloadEpub(taskId);
+        this.showToastMessage('EPUBダウンロードを開始しました', 'success');
+      } catch (err) {
+        this.showToastMessage('EPUBダウンロードに失敗しました: ' + err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+    async downloadMarkdown(taskId) {
+      try {
+        this.loading = true;
+        await taskQueueApi.downloadMarkdown(taskId);
+        this.showToastMessage('Markdownダウンロードを開始しました', 'success');
+      } catch (err) {
+        this.showToastMessage('Markdownダウンロードに失敗しました: ' + err.message, 'error');
       } finally {
         this.loading = false;
       }
