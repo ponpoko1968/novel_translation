@@ -45,6 +45,7 @@
          </router-link>
          </div>
          <div v-else>
+           {{ task.title }}
          </div>
          <div v-if="task.url">  
         <a :href="task.url" target="_blank" rel="noopener noreferrer">
