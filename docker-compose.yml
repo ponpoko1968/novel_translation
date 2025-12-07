@@ -10,6 +10,7 @@ services:
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
       - MAIL=${MAIL}
+      - TZ=Asia/Tokyo
     volumes:
       - ./data:/app/data
     depends_on:
@@ -23,6 +24,8 @@ services:
       dockerfile: Dockerfile
     ports:
       - "3000:3000"
+    environment:
+      - TZ=Asia/Tokyo
     networks:
       - app_network
 
@@ -34,6 +37,7 @@ services:
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
       - EXTERNAL_HOST=${TRANSLATE_SERVER_HOST:-host.docker.internal:8000}
+      - TZ=Asia/Tokyo
     volumes:
       - ./data:/app/data
       - ./nltk_data:/root/nltk_data
