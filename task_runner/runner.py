@@ -231,7 +231,7 @@ def main():
     handler.setFormatter(formatter)
     logger.addHandler(handler)
     logger.info('started.')
-    
+
     # 翻訳サーバーへの接続をテスト
     if not test_connection():
         logger.error("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")

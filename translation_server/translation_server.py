@@ -108,7 +108,6 @@ def startup_event():
     FORMAT = '%(asctime)s %(message)s'
     basicConfig(format=FORMAT)
     logger = getLogger("uvicorn.app")
-    logger.setLevel("DEBUG")
     logger.info(f"start up: {llm_name}")
     model, tokenizer = load(llm_name,
                             tokenizer_config={"trust_remote_code": True})

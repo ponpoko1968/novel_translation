@@ -7,22 +7,31 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     component: TaskQueue,
+    meta: { title: 'タスク一覧' }
   },
   {
     path: '/queue',
     name: 'Queue',
     component: TaskQueue,
-    props: true
+    props: true,
+    meta: { title: 'タスク一覧' }
   },
   {
     path: '/read/:taskId',
     name: 'ReadResult',
     component: ReadResult,
-    props: true
+    props: true,
+    meta: { title: '閲覧' }
   }
 ]
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
   routes
 })
+
+router.afterEach((to) => {
+  document.title = (to.meta.title as string) || 'タスク一覧'
+})
+
+export default router
