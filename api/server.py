@@ -43,7 +43,8 @@ if not DATABASE:
 # 環境変数からSQLiteファイルのパスを取得
 JSON_DATABASE = os.getenv('JSON_DATABASE_PATH', 'database.json')
 
-MAIL = os.getenv('MAIL', None)
+MAIL_TO = os.getenv('MAIL', None)
+MAIL_FROM = os.getenv('FROM', None)
 
 # データベース接続を取得
 
@@ -117,7 +118,7 @@ def build_markdown(task_id):
         logging.debug(f"Running command: {' '.join(cmdline)}")
         subprocess.run(cmdline, check=True)
         logging.info(f"ePubファイルを生成しました: {epub_path}")
-        sender.send_email(MAIL, epub_path)
+        sender.send_email(MAIL_TO, epub_path, MAIL_FROM)
         return jsonify({"message": "ePub file created"}), 200
     finally:
         # テンポラリディレクトリごと削除

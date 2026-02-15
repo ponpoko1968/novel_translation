@@ -78,38 +78,12 @@ def attach_file(file_path, message):
     return message
 
 
-def make_draft(to: str, file_path: str):
-    service = build('gmail', 'v1', credentials=get_credential())
-    message = MIMEMultipart()
-    message["to"] = to
-    message["from"] = "ponpoko1968@gmail.com"
-    message["subject"] = "ePub attached"
-
-
-    enc = 'utf-8'
-    msg = MIMEText ( "test text".encode(enc), _charset=enc)
-    message.attach(msg)
-
-
-    # msg = MIMEText ( body.encode(enc), _charset=enc)
-    # message.attach(msg)
-    with open(file_path, "rb") as fp:
-        msg = MIMEApplication(fp.read(), _subtype="epub+zip")
-        path = Path(file_path)
-        msg.add_header("Content-Disposition", "attachment", filename=str(path.name))
-        message.attach(msg)
-
-    encode_message = base64.urlsafe_b64encode(message.as_bytes())
-    _raw =  {"raw": encode_message.decode()}
-    message = {'message': _raw}
-    draft = service.users().drafts().create(userId='me', body=message).execute()
-
-def send_email(to: str, file_path: str):
+def send_email(to: str, file_path: str, from_addr: str = "sender@example.com"):
     """メールを直接送信する"""
     service = build('gmail', 'v1', credentials=get_credential())
     message = MIMEMultipart()
     message["to"] = to
-    message["from"] = "ponpoko1968@gmail.com"
+    message["from"] = from_addr
     message["subject"] = "ePub attached"
 
     enc = 'utf-8'
@@ -127,13 +101,13 @@ def send_email(to: str, file_path: str):
         # メッセージをエンコードして送信
         encode_message = base64.urlsafe_b64encode(message.as_bytes())
         raw_message = {"raw": encode_message.decode()}
-        
+
         # 直接送信（下書きではなく）
         result = service.users().messages().send(userId='me', body=raw_message).execute()
         logger.info(f"メールが正常に送信されました。メッセージID: {result['id']}")
         print(f"メール送信完了: {result['id']}")
         return result
-        
+
     except errors.HttpError as error:
         logger.error(f"メール送信エラー: {error}")
         print(f'An error occurred: {error}')
