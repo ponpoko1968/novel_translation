@@ -21,9 +21,9 @@
    cp .env.example .env
    ```
 
-2. 必要に応じて `.env` ファイルを編集してください。
+1. 必要に応じて `.env` ファイルを編集してください。
 
-3. データベースを初期化:
+1. データベースを初期化:
 
    ```bash
    # 初期化スクリプトを実行
@@ -31,7 +31,16 @@
    ./init-db.sh
    ```
 
-4. 翻訳サーバー（localhost:8000）が起動していることを確認してください。
+1. Gmail APIの設定
+
+ePubファイルをKindleに送信するにはGmailの設定が必要です。
+詳細は[こちら](https://developers.google.com/workspace/gmail/api/auth/web-server?hl=ja)を参照。
+
+上記で作成した`client_secret.json`を`api/.sender/`に置いてください。
+
+client_
+
+1. 翻訳サーバー（localhost:8000）が起動していることを確認してください。
 
 翻訳サーバーの起動については[こちら](translation_server/Readme.md)を参照。
 
@@ -76,23 +85,27 @@ task_runnerは外部の翻訳サーバー（localhost:8000）に接続します�
 **Connection Refused エラーが発生する場合**:
 
 1. ホスト側で翻訳サーバーが起動しているか確認:
+
    ```bash
    curl http://localhost:8000/translate-raw
    ```
 
 2. `.env` ファイルで接続先を設定:
+
    ```bash
    cp .env.example .env
    # .envファイルでTRANSLATE_SERVER_HOSTを適切に設定
    ```
 
 3. macOS/Windows の場合:
+
    ```bash
    # .env ファイル内
    TRANSLATE_SERVER_HOST=host.docker.internal:8000
    ```
 
 4. Linux の場合:
+
    ```bash
    # .env ファイル内 (ホストのIPアドレスを確認して設定)
    TRANSLATE_SERVER_HOST=192.168.1.100:8000
@@ -113,7 +126,6 @@ cd ..
 ```bash
 # APIコンテナ内でSQLを実行
 docker compose exec api sqlite3 /app/data/database.db < task_ddl.sql
-```
 ```
 
 ## 停止方法
