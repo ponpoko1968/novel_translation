@@ -12,7 +12,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="テキストファイルを読み込み、翻訳APIに依頼を送信する"
     )
-    parser.add_argument("file_path", help="原文テキストファイルのパス")
+    parser.add_argument("file_path", help="原文テキストファイルのパス（'-'で標準入力から読み込み）")
     parser.add_argument("--title", required=True, help="作品タイトル")
     parser.add_argument("--author", required=True, help="著者名")
     parser.add_argument("--url", default=None, help="元のURL")
@@ -24,19 +24,22 @@ def main():
     )
     args = parser.parse_args()
 
-    # テキストファイルを読み込む
+    # テキストを読み込む
     try:
-        with open(args.file_path, "r", encoding="utf-8") as f:
-            content = f.read()
+        if args.file_path == "-":
+            content = sys.stdin.read()
+        else:
+            with open(args.file_path, "r", encoding="utf-8") as f:
+                content = f.read()
     except FileNotFoundError:
         print(f"エラー: ファイルが見つかりません: {args.file_path}", file=sys.stderr)
         sys.exit(1)
     except Exception as e:
-        print(f"エラー: ファイル読み込みに失敗しました: {e}", file=sys.stderr)
+        print(f"エラー: 読み込みに失敗しました: {e}", file=sys.stderr)
         sys.exit(1)
 
     if not content.strip():
-        print("エラー: ファイルが空です", file=sys.stderr)
+        print("エラー: 入力が空です", file=sys.stderr)
         sys.exit(1)
 
     # リクエストボディを構築
