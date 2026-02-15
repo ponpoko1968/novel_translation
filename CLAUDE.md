@@ -1,0 +1,71 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+A novel translation and publishing system that translates English novels to Japanese using an external LLM translation server (MLX-based). It provides a web UI for managing translation tasks and publishing content as EPUB files or sending to Kindle via email.
+
+## Architecture
+
+Three Docker Compose services + one external dependency:
+
+- **API** (`/api`) - Flask (Python 3.13) on port 5000 (exposed as 5001). REST API for task management, EPUB/Markdown generation via Pandoc, and Gmail-based email sending.
+- **Frontend** (`/frontend`) - Vue 3 + Vite + Vuetify SPA served by Nginx on port 3000. Nginx proxies `/api/` to the API service. The frontend API client in `src/api/taskQueue.js` hardcodes `http://127.0.0.1:5001` as the base URL.
+- **Task Runner** (`/task_runner`) - Background Python process polling SQLite every 1s for pending tasks. Uses `network_mode: host` for direct localhost access. Chunks text by token count (max 500 tokens via NLTK), calls the translation server for each chunk, and stores results in TinyDB.
+- **Translation Server** (`/translation_server`) - External FastAPI service on port 8000 using `mlx-community/plamo-2-translate`. Must be running separately before starting other services. Endpoint: `POST /translate-raw` (text/plain body).
+
+### Data Flow
+
+1. User submits URL or raw text via frontend → API creates task in SQLite (status=0)
+2. Task Runner picks up pending tasks → updates status to 100 → calls translation server chunk by chunk → updates progress → stores translations in TinyDB → sets status to 200 (or 500 on error)
+3. User views results / downloads EPUB/Markdown / sends to Kindle via frontend
+
+### Databases
+
+- **SQLite** (`data/database.db`) - Task queue metadata. Schema in `api/task_ddl.sql`. Status codes: 0=pending, 100=processing, 200=done, 201=interrupted, 202=cancelled, 500=error.
+- **TinyDB** (`data/database.json`) - Translation results (original + translated text pairs keyed by task_id).
+
+## Build & Run Commands
+
+```bash
+# Setup
+cp .env.example .env
+chmod +x init-db.sh && ./init-db.sh
+
+# Start all services (translation server must be running on port 8000 first)
+docker compose up -d
+
+# Rebuild a specific service after code changes
+docker compose build api && docker compose up -d api
+docker compose build frontend && docker compose up -d frontend
+docker compose build task_runner && docker compose up -d task_runner
+
+# View logs
+docker compose logs -f [api|frontend|task_runner]
+
+# Initialize database manually
+sqlite3 data/database.db < api/task_ddl.sql
+
+# Frontend local dev
+cd frontend && npm run dev     # Vite dev server
+cd frontend && npm run build   # Production build
+```
+
+## Key Environment Variables
+
+| Variable | Purpose | Default |
+|----------|---------|---------|
+| `TRANSLATE_SERVER_HOST` | Translation server address | `host.docker.internal:8000` |
+| `MAIL_TO` | Recipient email for EPUB sending | none |
+| `MAIL_FROM` | Sender email for EPUB sending | none |
+| `DATABASE_PATH` | SQLite file path (set by Docker) | — |
+| `JSON_DATABASE_PATH` | TinyDB file path (set by Docker) | — |
+
+## Code Conventions
+
+- Comments and log messages are in Japanese
+- Commit messages are in Japanese
+- The project uses no linter, formatter, or test framework
+- API server entry point: `api/server.py` (run with Flask)
+- Task runner entry point: `task_runner/runner.py` (run with `python runner.py <db_path> <json_db_path>`)
