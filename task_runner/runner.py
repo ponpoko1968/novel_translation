@@ -3,19 +3,11 @@ import logging
 from time import sleep
 from logging import getLogger
 from datetime import datetime,timezone
-import re
 import httpx
 import json
 from tinydb import TinyDB, Query
 import traceback
 import os
-from tqdm import tqdm
-import traceback
-import nltk
-from nltk.tokenize import word_tokenize
-
-# 初回のみ必要（分かち書き用のデータをダウンロード）
-nltk.download('punkt')
 
 # 環境変数から翻訳サーバーのホストを取得
 TRANSLATE_SERVER_HOST = os.getenv('EXTERNAL_HOST', 'localhost:8000')
@@ -38,86 +30,32 @@ def test_connection():
 
 
 
-def integrate_string(str_list: list[str], max_token_len: int) -> list[list[str]]:
-    """
-    トークン長が max_token_len を超えないように、
-    str_list を順番にまとめてリストのリストとして返す。
-    """
-
-    integrated = []
-    current_group:list[str] = []
-    current_len = 0
-
-    for s in str_list:
-        token_len = len(word_tokenize(s))
-        # 追加すると上限を超える場合は、新しいグループを開始
-        if current_len + token_len > max_token_len and current_group:
-            integrated.append(current_group)
-            current_group = [s +'\n\n']
-            current_len = token_len
-        else:
-            current_group.append(s + '\n\n')
-            current_len += token_len
-
-    # 最後のグループを追加
-    if current_group:
-        integrated.append(current_group)
-
-    return integrated
-
-
 def translate_from_url(url: str):
     logger = getLogger("runner")
-    logger.setLevel(logging.DEBUG)
-    # logger.debug("translating from url")
-    result = httpx.get(url,)
+    result = httpx.get(url)
     if not result.is_redirect:
         logger.error(f"URL is not reachable: {url}")
         raise Exception(f"URL is not redirect: {url}")
-    text = httpx.get(url, follow_redirects=True,
-                     ).text
-    logger.setLevel(logging.INFO)
-    paragraphs = re.split(r'(?:\r?\n){2,}', text)
-    integrated = integrate_string(paragraphs, 500)
-    translated = []
-    progress = 0
-    for paragraph in tqdm(integrated):
+    text = httpx.get(url, follow_redirects=True).text
+    response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
+                          content=text.encode('utf-8'),
+                          headers={"Content-Type": "text/plain"},
+                          timeout=600.0,
+                          )
+    segments = response.json()['segments']
+    yield (len(segments), len(segments))
+    return segments
 
-        para = '\n\n'.join(paragraph)
-        response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-raw',
-                              content=para.encode('utf-8'),
-                              headers={"Content-Type": "text/plain"},
-                              timeout=600.0,
-                              )
-        jsonresponse = json.loads(response.text)
-        translated.append({'original': para, 'translation': jsonresponse['translation']})
-        progress += 1
-        yield (progress, len(paragraphs))
-
-    logger.setLevel(logging.INFO)
-    return  translated
 
 def translate(text: str):
-    logger = getLogger("runner")
-    paragraphs = re.split(r'(?:\r?\n){2,}', text)
-    integrated = integrate_string(paragraphs, 500)
-    translated = []
-    progress = 0
-    for paragraph in tqdm(integrated):
-
-        para = '\n\n'.join(paragraph)
-        response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-raw',
-                              content=para.encode('utf-8'),
-                              headers={"Content-Type": "text/plain"},
-                              timeout=600.0,
-                              )
-        jsonresponse = json.loads(response.text)
-        translated.append({'original': para, 'translation': jsonresponse['translation']})
-        progress += 1
-        yield (progress, len(integrated))
-
-    logger.setLevel(logging.INFO)
-    return  translated
+    response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
+                          content=text.encode('utf-8'),
+                          headers={"Content-Type": "text/plain"},
+                          timeout=600.0,
+                          )
+    segments = response.json()['segments']
+    yield (len(segments), len(segments))
+    return segments
 
 
 def check_queue(database_path: str, tinydb_path: str):

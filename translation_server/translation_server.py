@@ -2,12 +2,17 @@ import uvicorn
 import ctypes
 from logging import getLogger, basicConfig
 from fastapi import FastAPI, Request
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, List
 
 from pydantic import BaseModel
 from mlx_lm import load, generate, stream_generate
 from mlx_lm.sample_utils import make_sampler, make_logits_processors
 import re
+import nltk
+from nltk.tokenize import word_tokenize
+
+nltk.download('punkt', quiet=True)
+nltk.download('punkt_tab', quiet=True)
 
 app = FastAPI()
 app.state.model = None
@@ -67,6 +72,31 @@ def detect_repetition(
     }
 
 
+def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]:
+    """
+    トークン長が max_token_len を超えないように、
+    str_list を順番にまとめてリストのリストとして返す。
+    """
+    integrated = []
+    current_group: List[str] = []
+    current_len = 0
+
+    for s in str_list:
+        token_len = len(word_tokenize(s))
+        if current_len + token_len > max_token_len and current_group:
+            integrated.append(current_group)
+            current_group = [s + '\n\n']
+            current_len = token_len
+        else:
+            current_group.append(s + '\n\n')
+            current_len += token_len
+
+    if current_group:
+        integrated.append(current_group)
+
+    return integrated
+
+
 def translate_with_retry(src_text: str,
                          target_lang="Japanese",
                          max_tokens=4096):
@@ -123,6 +153,30 @@ async def translate_raw(request: Request):
     text_content = plain_text.decode('unicode_escape')
     result = translate_with_retry(text_content)
     return {"original": text_content, "translation": result['text'], "llm": llm_name}
+
+
+@app.post("/translate-text")
+async def translate_text(request: Request):
+    """テキスト全体を受け取り、段落分割・チャンキング・翻訳を行って結果を返す"""
+    global model
+    global tokenizer
+    logger = getLogger("uvicorn.app")
+
+    plain_text = await request.body()
+    text_content = plain_text.decode('utf-8')
+
+    paragraphs = re.split(r'(?:\r?\n){2,}', text_content)
+    integrated = integrate_string(paragraphs, 500)
+    logger.info(f"段落数: {len(paragraphs)}, チャンク数: {len(integrated)}")
+
+    segments = []
+    for i, group in enumerate(integrated):
+        para = '\n\n'.join(group)
+        result = translate_with_retry(para)
+        segments.append({"original": para, "translation": result['text']})
+        logger.info(f"チャンク {i + 1}/{len(integrated)} 翻訳完了")
+
+    return {"segments": segments, "llm": llm_name}
 
 
 def main():
