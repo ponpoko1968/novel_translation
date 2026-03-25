@@ -11,10 +11,11 @@ RUN pip install --no-cache-dir \
     uvicorn[standard]
 
 # NLTKデータを事前ダウンロード
-RUN python -c "import nltk; nltk.download('punkt', quiet=True); nltk.download('punkt_tab', quiet=True)"
+RUN python3 -c "import nltk; nltk.download('punkt', quiet=True); nltk.download('punkt_tab', quiet=True)"
 
 COPY translation_server_vllm.py /app/translation_server_vllm.py
 
 EXPOSE 8000
 
-CMD ["python", "translation_server_vllm.py"]
+ENTRYPOINT ["python3"]
+CMD ["translation_server_vllm.py"]
