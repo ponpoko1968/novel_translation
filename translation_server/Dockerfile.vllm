@@ -1,8 +1,13 @@
 # NVIDIA GPU (Linux) 用 translation server
 # ベースイメージ: vllm公式イメージ (CUDA・vllm同梱)
-FROM vllm/vllm-openai:latest
+FROM vllm/vllm-openai:latest-cu130
+
+
 
 WORKDIR /app
+
+# Pythonの出力バッファリングを無効化（ダウンロード進捗をリアルタイム表示）
+ENV PYTHONUNBUFFERED=1
 
 # 追加依存パッケージをインストール
 RUN pip install --no-cache-dir \
