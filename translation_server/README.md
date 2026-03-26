@@ -13,7 +13,7 @@
 uv venv
 source .venv/bin/activate
 uv pip install -r requirements.txt
-uvicorn translation_server:app --log-config  ./log_config.yaml
+PYTHONPATH=.. uvicorn translation_server:app --log-config ./log_config.yaml
 ```
 
 ### 動作確認
@@ -30,7 +30,7 @@ uvicorn translation_server:app --log-config  ./log_config.yaml
 ##### イメージビルド
 
 ```
-  docker build -f translation_server/Dockerfile.vllm -t translation-server-vllm translation_server/
+  docker build -f translation_server/Dockerfile.vllm -t translation-server-vllm .
 ```
 
 #### コンテナ起動（NVIDIA GPU を渡す）
