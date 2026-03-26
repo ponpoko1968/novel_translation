@@ -40,7 +40,11 @@ uvicorn translation_server:app --log-config  ./log_config.yaml
     -e HF_TOKEN=<your_token_if_needed> \
     translation-server-vllm
 ```
-
+```
+  docker run --gpus all -p 8000:8000 \
+    -v ~/.cache/huggingface:/root/.cache/huggingface \
+    translation-server-vllm
+```
 ###  注意点
 
 - pfnet/plamo-2-translate がHuggingFace上で公開されていることを前提にしています。アクセス制限がある場合は HF_TOKEN 環境変数が必要です。
