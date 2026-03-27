@@ -31,17 +31,24 @@ services:
 
   task_runner:
     build:
-      context: ./task_runner
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: task_runner/Dockerfile
     environment:
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
-      - EXTERNAL_HOST=${TRANSLATE_SERVER_HOST:-host.docker.internal:8000}
       - TZ=Asia/Tokyo
     volumes:
       - ./data:/app/data
-      - ./nltk_data:/root/nltk_data
-    network_mode: host
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - app_network
 
 networks:
   app_network:

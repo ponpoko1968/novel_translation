@@ -151,3 +151,12 @@ docker compose build task_runner
 # 再起動
 docker compose up -d
 ```
+
+## 動作テスト
+
+### テキストをエンキュー
+
+```
+http POST http://127.0.0.1:5001/enqueue-raw content="This is a pen." title=test author=shuji
+
+```

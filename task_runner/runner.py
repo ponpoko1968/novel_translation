@@ -2,32 +2,60 @@ import sqlite3
 import logging
 from time import sleep
 from logging import getLogger
-from datetime import datetime,timezone
+from datetime import datetime, timezone
 import httpx
-import json
 from tinydb import TinyDB, Query
 import traceback
 import os
+from typing import Dict, Any
 
-# 環境変数から翻訳サーバーのホストを取得
-TRANSLATE_SERVER_HOST = os.getenv('EXTERNAL_HOST', 'localhost:8000')
+from vllm import LLM, SamplingParams
+from translation_task import prompt, STAGES, detect_repetition, split_and_translate
 
-def test_connection():
-    """翻訳サーバーへの接続をテストする"""
+# グローバルモデルインスタンス
+llm: LLM = None
+llm_name = "pfnet/plamo-2-translate"
+
+
+def load_model():
+    """vLLMモデルをロードする"""
+    global llm
     logger = getLogger("runner")
-    try:
-        test_url = f'http://{TRANSLATE_SERVER_HOST}/translate-raw'
-        logger.info(f"Testing connection to {test_url}")
-        response = httpx.post(test_url,
-                              content="test".encode('utf-8'),
-                              headers={"Content-Type": "text/plain"},
-                              timeout=10.0)
-        logger.info(f"Connection test successful: {response.status_code}")
-        return True
-    except Exception as e:
-        logger.error(f"Connection test failed: {e}")
-        return False
+    logger.info(f"モデルをロード中: {llm_name}")
+    llm = LLM(
+        model=llm_name,
+        trust_remote_code=True,
+        dtype="bfloat16",
+    )
+    logger.info("モデルのロード完了")
 
+
+def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any]:
+    """テキストを翻訳する（繰り返し検知によるリトライあり）"""
+    global llm
+    logger = getLogger("runner")
+    _prompt = prompt.format(text=src_text)
+    last = {"text": "", "metrics": {}}
+
+    for i, s in enumerate(STAGES, start=1):
+        sampling_params = SamplingParams(
+            temperature=s["temp"],
+            top_p=s["top_p"],
+            repetition_penalty=s["rep"],
+            max_tokens=max_tokens,
+            stop=["<|plamo:op|>"],
+        )
+        outputs = llm.generate([_prompt], sampling_params)
+        text = outputs[0].outputs[0].text.strip()
+
+        bad, metrics = detect_repetition(text)
+        last = {"text": text, "stage": str(i), "params": s, "metrics": metrics}
+        if not bad:
+            return last
+        else:
+            logger.info(f'retry {i}')
+
+    return last
 
 
 def translate_from_url(url: str):
@@ -37,23 +65,14 @@ def translate_from_url(url: str):
         logger.error(f"URL is not reachable: {url}")
         raise Exception(f"URL is not redirect: {url}")
     text = httpx.get(url, follow_redirects=True).text
-    response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
-                          content=text.encode('utf-8'),
-                          headers={"Content-Type": "text/plain"},
-                          timeout=600.0,
-                          )
-    segments = response.json()['segments']
+    segments = split_and_translate(text, translate_with_retry, logger)
     yield (len(segments), len(segments))
     return segments
 
 
 def translate(text: str):
-    response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
-                          content=text.encode('utf-8'),
-                          headers={"Content-Type": "text/plain"},
-                          timeout=600.0,
-                          )
-    segments = response.json()['segments']
+    logger = getLogger("runner")
+    segments = split_and_translate(text, translate_with_retry, logger)
     yield (len(segments), len(segments))
     return segments
 
@@ -97,7 +116,7 @@ def check_queue(database_path: str, tinydb_path: str):
             try:
                 while True:
                     conn = sqlite3.connect(database_path)
-                    progress,total = next(g)
+                    progress, total = next(g)
                     conn.execute(
                         'UPDATE task_queue SET status=100, progress=?, total=?, updated_at=current_timestamp WHERE task_id=?', (progress, total, task_id))
                     conn.commit()
@@ -131,7 +150,6 @@ def check_queue(database_path: str, tinydb_path: str):
         if conn is not None:
             conn.close()
         logger.info(f"Task {row[2]} completed.")
-
 
 
 def main_loop(database_path: str, tinydb_path: str):
@@ -170,13 +188,8 @@ def main():
     logger.addHandler(handler)
     logger.info('started.')
 
-    # 翻訳サーバーへの接続をテスト
-    if not test_connection():
-        logger.error("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
-        logger.error(f"接続先: http://{TRANSLATE_SERVER_HOST}")
-        return -1
-    else:
-        logger.info("翻訳サーバーへの接続に成功しました。")
+    # vLLMモデルをロード
+    load_model()
 
     args = parse_args()
     main_loop(args.db_path, args.json_db_path)
