@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const apiClient = axios.create({
-  baseURL: 'http://127.0.0.1:5001', // Flask APIのベースURL
+  baseURL: '/api', // nginxプロキシ経由でFlask APIへ
   headers: {
     'Content-Type': 'application/json',
   },
@@ -20,13 +20,11 @@ export default {
     return apiClient.post(`/send_epub/${taskId}`);
   },
   downloadEpub(taskId) {
-    const url = `${apiClient.defaults.baseURL}/download_epub/${taskId}`;
-    window.open(url, '_blank');
+    window.open(`/api/download_epub/${taskId}`, '_blank');
     return Promise.resolve();
   },
   downloadMarkdown(taskId) {
-    const url = `${apiClient.defaults.baseURL}/download_md/${taskId}`;
-    window.open(url, '_blank');
+    window.open(`/api/download_md/${taskId}`, '_blank');
     return Promise.resolve();
   },
   getResult(taskId) {
