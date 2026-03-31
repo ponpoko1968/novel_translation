@@ -78,6 +78,83 @@ def create_app():
 
 app = create_app()
 
+
+@app.route('/', methods=['GET'])
+def index():
+    """各エンドポイントの使い方をplain textで返す"""
+    usage = """Novel Translation API
+
+ENDPOINTS
+
+GET /
+  このヘルプを表示します。
+
+POST /enqueue
+  URLを指定して翻訳タスクをキューに追加します。
+  Body (JSON):
+    url      : 翻訳対象のURL (任意)
+    title    : タイトル (任意)
+    author   : 著者名 (任意)
+    external_key : 外部キー (任意)
+  Response:
+    task_id, nickname, external_key, message
+
+POST /enqueue-raw
+  テキストを直接指定して翻訳タスクをキューに追加します。
+  Body (JSON):
+    content  : 翻訳対象のテキスト (必須)
+    title    : タイトル (必須)
+    author   : 著者名 (必須)
+    url      : 参照URL (任意)
+    synopsis : あらすじ (任意)
+  Response:
+    task_id, nickname, message
+
+GET /queue/tasks
+  タスク一覧を取得します。
+  Response: タスクオブジェクトの配列
+
+DELETE /queue/tasks
+  タスクを削除します。
+  Body (JSON):
+    task_ids : 削除するtask_idの配列 (必須)
+  Response:
+    deleted_task_ids, message
+
+GET /result/<task_id>
+  翻訳結果を取得します。
+  Response: 翻訳結果オブジェクト (original/translated ペアの配列)
+
+GET /download_epub/<task_id>
+  翻訳結果をePubファイルとしてダウンロードします。
+
+GET /download_md/<task_id>
+  翻訳結果をMarkdownファイルとしてダウンロードします。
+
+POST /send_epub/<task_id>
+  翻訳結果をePubに変換してKindleにメール送信します。
+  Response:
+    message
+
+POST /translate-text
+  テキストを翻訳します（単発翻訳用）。
+  Body (JSON):
+    text            : 翻訳するテキスト (必須)
+    target_language : 翻訳先言語コード (任意, デフォルト: en)
+  Response:
+    translated_text
+
+STATUS CODES
+  0   : 待機中 (pending)
+  100 : 処理中 (processing)
+  200 : 完了 (done)
+  201 : 中断 (interrupted)
+  202 : キャンセル (cancelled)
+  500 : エラー (error)
+"""
+    return Response(usage, mimetype='text/plain')
+
+
 # アプリケーション終了時にデータベース接続を閉じる
 
 
