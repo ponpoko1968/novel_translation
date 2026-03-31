@@ -14,7 +14,8 @@ MODEL_TRANSLATEGEMMA = "translategemma"
 # モデルタイプ → HuggingFaceモデル名
 MODEL_NAMES = {
     MODEL_PLAMO: "pfnet/plamo-2-translate",
-    MODEL_TRANSLATEGEMMA: "google/translategemma-12b-it",
+#    MODEL_TRANSLATEGEMMA: "google/translategemma-12b-it",
+    MODEL_TRANSLATEGEMMA: "Infomaniak-AI/vllm-translategemma-27b-it",
 }
 
 # モデルタイプ → trust_remote_code設定
