@@ -9,53 +9,36 @@ import traceback
 import os
 from typing import Dict, Any
 
-from vllm import LLM, SamplingParams
-from translation_task import prompt, STAGES, detect_repetition, split_and_translate
+from vllm import LLM
+from translation_task import (
+    MODEL_NAMES, MODEL_TRUST_REMOTE_CODE, MODEL_PLAMO,
+    create_translator, split_and_translate,
+)
 
-# グローバルモデルインスタンス
+# グローバルインスタンス
 llm: LLM = None
-llm_name = "pfnet/plamo-2-translate"
+translate_fn = None
 
 
-def load_model():
-    """vLLMモデルをロードする"""
-    global llm
+def load_model(model_type: str):
+    """vLLMモデルをロードし、翻訳関数を初期化する"""
+    global llm, translate_fn
     logger = getLogger("runner")
-    logger.info(f"モデルをロード中: {llm_name}")
+
+    model_name = MODEL_NAMES.get(model_type)
+    if model_name is None:
+        raise ValueError(f"未知のモデルタイプ: {model_type}。使用可能: {list(MODEL_NAMES.keys())}")
+
+    logger.info(f"モデルをロード中: {model_name} (type={model_type})")
     llm = LLM(
-        model=llm_name,
-        trust_remote_code=True,
+        model=model_name,
+        trust_remote_code=MODEL_TRUST_REMOTE_CODE.get(model_type, False),
         dtype="bfloat16",
     )
     logger.info("モデルのロード完了")
 
-
-def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any]:
-    """テキストを翻訳する（繰り返し検知によるリトライあり）"""
-    global llm
-    logger = getLogger("runner")
-    _prompt = prompt.format(text=src_text)
-    last = {"text": "", "metrics": {}}
-
-    for i, s in enumerate(STAGES, start=1):
-        sampling_params = SamplingParams(
-            temperature=s["temp"],
-            top_p=s["top_p"],
-            repetition_penalty=s["rep"],
-            max_tokens=max_tokens,
-            stop=["<|plamo:op|>"],
-        )
-        outputs = llm.generate([_prompt], sampling_params)
-        text = outputs[0].outputs[0].text.strip()
-
-        bad, metrics = detect_repetition(text)
-        last = {"text": text, "stage": str(i), "params": s, "metrics": metrics}
-        if not bad:
-            return last
-        else:
-            logger.info(f'retry {i}')
-
-    return last
+    translate_fn = create_translator(model_type, llm, logger)
+    logger.info(f"翻訳関数を初期化しました (model_type={model_type})")
 
 
 def translate_from_url(url: str):
@@ -65,14 +48,14 @@ def translate_from_url(url: str):
         logger.error(f"URL is not reachable: {url}")
         raise Exception(f"URL is not redirect: {url}")
     text = httpx.get(url, follow_redirects=True).text
-    segments = split_and_translate(text, translate_with_retry, logger)
+    segments = split_and_translate(text, translate_fn, logger)
     yield (len(segments), len(segments))
     return segments
 
 
 def translate(text: str):
     logger = getLogger("runner")
-    segments = split_and_translate(text, translate_with_retry, logger)
+    segments = split_and_translate(text, translate_fn, logger)
     yield (len(segments), len(segments))
     return segments
 
@@ -174,6 +157,9 @@ def parse_args():
                         help='Path to the SQLite database file')
     parser.add_argument('json_db_path', type=str, default='database.json',
                         help='Path to the TinyDB database file')
+    parser.add_argument('--model', type=str, default=os.environ.get('MODEL_TYPE', MODEL_PLAMO),
+                        choices=list(MODEL_NAMES.keys()),
+                        help=f'使用するモデルタイプ (default: {MODEL_PLAMO})')
     return parser.parse_args()
 
 
@@ -188,10 +174,11 @@ def main():
     logger.addHandler(handler)
     logger.info('started.')
 
-    # vLLMモデルをロード
-    load_model()
-
     args = parse_args()
+
+    # vLLMモデルをロード（モデルタイプに応じた翻訳関数も初期化）
+    load_model(args.model)
+
     main_loop(args.db_path, args.json_db_path)
     logger.info('finished.')
 

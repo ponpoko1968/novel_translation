@@ -1,5 +1,5 @@
 import re
-from typing import Dict, Any, Tuple, List
+from typing import Dict, Any, Tuple, List, Callable
 
 import nltk
 from nltk.tokenize import word_tokenize
@@ -7,14 +7,49 @@ from nltk.tokenize import word_tokenize
 nltk.download('punkt', quiet=True)
 nltk.download('punkt_tab', quiet=True)
 
-prompt = r'''<|plamo:op|>dataset
+# モデルタイプ定数
+MODEL_PLAMO = "plamo"
+MODEL_TRANSLATEGEMMA = "translategemma"
+
+# モデルタイプ → HuggingFaceモデル名
+MODEL_NAMES = {
+    MODEL_PLAMO: "pfnet/plamo-2-translate",
+    MODEL_TRANSLATEGEMMA: "google/translategemma-12b-it",
+}
+
+# モデルタイプ → trust_remote_code設定
+MODEL_TRUST_REMOTE_CODE = {
+    MODEL_PLAMO: True,
+    MODEL_TRANSLATEGEMMA: False,
+}
+
+# --- plamo プロンプト ---
+_plamo_prompt = r'''<|plamo:op|>dataset
 translation
 <|plamo:op|>input lang=English
 {text}
 <|plamo:op|>output lang=Japanese
 '''
 
-# --- 生成 + 段階リトライ ---
+# --- translategemma プロンプト ---
+_translategemma_prompt = '''<start_of_turn>user
+Translate the following text from English to Japanese.
+
+{text}<end_of_turn>
+<start_of_turn>model
+'''
+
+_PROMPT_TEMPLATES = {
+    MODEL_PLAMO: _plamo_prompt,
+    MODEL_TRANSLATEGEMMA: _translategemma_prompt,
+}
+
+_STOP_TOKENS = {
+    MODEL_PLAMO: ["<|plamo:op|>"],
+    MODEL_TRANSLATEGEMMA: ["<end_of_turn>"],
+}
+
+# --- 生成 + 段階リトライ設定 ---
 STAGES = [
     # 温度/Top-pを下げ、反復ペナルティを段階的に強く
     dict(temp=0.5, top_p=0.9, rep=1.05, rep_ctx=128),
@@ -71,6 +106,46 @@ def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]
         integrated.append(current_group)
 
     return integrated
+
+
+def create_translator(model_type: str, llm, logger=None) -> Callable[[str], Dict[str, Any]]:
+    """
+    モデルタイプに応じた翻訳関数を生成して返す。
+    返り値: (src_text: str) -> Dict[str, Any]  ※'text'キーに翻訳結果
+    """
+    from vllm import SamplingParams
+
+    if model_type not in _PROMPT_TEMPLATES:
+        raise ValueError(f"未知のモデルタイプ: {model_type}。使用可能: {list(_PROMPT_TEMPLATES.keys())}")
+
+    prompt_template = _PROMPT_TEMPLATES[model_type]
+    stop_tokens = _STOP_TOKENS[model_type]
+
+    def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any]:
+        _prompt = prompt_template.format(text=src_text)
+        last = {"text": "", "metrics": {}}
+
+        for i, s in enumerate(STAGES, start=1):
+            sampling_params = SamplingParams(
+                temperature=s["temp"],
+                top_p=s["top_p"],
+                repetition_penalty=s["rep"],
+                max_tokens=max_tokens,
+                stop=stop_tokens,
+            )
+            outputs = llm.generate([_prompt], sampling_params)
+            text = outputs[0].outputs[0].text.strip()
+
+            bad, metrics = detect_repetition(text)
+            last = {"text": text, "stage": str(i), "params": s, "metrics": metrics}
+            if not bad:
+                return last
+            if logger:
+                logger.info(f'retry {i}')
+
+        return last
+
+    return translate_with_retry
 
 
 def split_and_translate(text: str, translate_fn, logger=None) -> List[Dict[str, Any]]:
