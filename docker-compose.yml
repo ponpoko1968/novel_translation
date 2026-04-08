@@ -37,6 +37,10 @@ services:
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
       - TZ=Asia/Tokyo
+      - MODEL_TYPE=plamo
+#      - MODEL_TYPE=translategemma
+      - HF_TOKEN=${HF_TOKEN}
+
     volumes:
       - ./data:/app/data
       - ~/.cache/huggingface:/root/.cache/huggingface
@@ -49,6 +53,23 @@ services:
               capabilities: [gpu]
     networks:
       - app_network
+
+  translation_server:
+    build:
+      context: .
+      dockerfile: translation_server/Dockerfile.vllm
+    ports:
+      - "8000:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - app_network
+
 
 networks:
   app_network:

@@ -1,3 +1,4 @@
 .env
+hf_token.txt
 data/*
 nltk_data/*

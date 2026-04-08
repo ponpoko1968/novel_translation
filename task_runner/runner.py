@@ -11,7 +11,8 @@ from typing import Dict, Any
 
 from vllm import LLM
 from translation_task import (
-    MODEL_NAMES, MODEL_TRUST_REMOTE_CODE, MODEL_PLAMO,
+    MODEL_NAMES, MODEL_TRUST_REMOTE_CODE,
+    MODEL_PLAMO, MODEL_TRANSLATEGEMMA,
     create_translator, split_and_translate,
 )
 
@@ -30,11 +31,13 @@ def load_model(model_type: str):
         raise ValueError(f"未知のモデルタイプ: {model_type}。使用可能: {list(MODEL_NAMES.keys())}")
 
     logger.info(f"モデルをロード中: {model_name} (type={model_type})")
-    llm = LLM(
+    llm_kwargs = dict(
         model=model_name,
         trust_remote_code=MODEL_TRUST_REMOTE_CODE.get(model_type, False),
         dtype="bfloat16",
+        served_model_name="translategemma-27b-it"
     )
+    llm = LLM(**llm_kwargs)
     logger.info("モデルのロード完了")
 
     translate_fn = create_translator(model_type, llm, logger)
@@ -43,10 +46,10 @@ def load_model(model_type: str):
 
 def translate_from_url(url: str):
     logger = getLogger("runner")
-    result = httpx.get(url)
-    if not result.is_redirect:
-        logger.error(f"URL is not reachable: {url}")
-        raise Exception(f"URL is not redirect: {url}")
+    # result = httpx.get(url)
+    # if not result.is_redirect:
+    #     logger.error(f"URL is not reachable: {url}")
+    #     raise Exception(f"URL is not redirect: {url}")
     text = httpx.get(url, follow_redirects=True).text
     segments = split_and_translate(text, translate_fn, logger)
     yield (len(segments), len(segments))
