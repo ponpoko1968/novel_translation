@@ -26,6 +26,8 @@ services:
       - "3000:3000"
     environment:
       - TZ=Asia/Tokyo
+    depends_on:
+      - api
     networks:
       - app_network
 
