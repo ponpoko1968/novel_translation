@@ -109,9 +109,15 @@ def build_markdown(task_id):
 
         epub_path = os.path.join(temp_dir, f"{title}.epub")
         cmdline = [
-            "pandoc", "-f", "markdown", file_path, "-o", epub_path,
-            "--split-level=1", "--metadata", f"title={title}", "--metadata",
-            f"author={author_name}", "--css", css_file
+            "pandoc", 
+            "-f", "markdown", 
+            file_path,
+            "-o", epub_path,
+            "--split-level=1",
+            "--metadata", f"title={title}",
+            "--metadata", f"author={author_name}",
+            "--metadata", "page-progression-direction=rtl",
+            "--css", css_file
         ]
         if image_path:
             cmdline.extend(["--epub-cover-image", image_path])
@@ -161,8 +167,11 @@ def download_epub(task_id):
         epub_path = os.path.join(temp_dir, epub_filename)
         cmdline = [
             "pandoc", "-f", "markdown", file_path, "-o", epub_path,
-            "--split-level=1", "--metadata", f"title={title}", "--metadata",
-            f"author={author_name}", "--css", css_file
+            "--split-level=1",
+            "--metadata", f"title={title}",
+            "--metadata", f"author={author_name}",
+            "--metadata", "page-progression-direction=rtl",
+            "--css", css_file
         ]
         if image_path:
             cmdline.extend(["--epub-cover-image", image_path])
