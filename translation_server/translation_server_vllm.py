@@ -1,11 +1,15 @@
 import uvicorn
+import re
 from logging import getLogger, basicConfig
-from typing import Dict, Any
+from typing import Dict, Any, Tuple, List
 
 from fastapi import FastAPI, Request
 from vllm import LLM, SamplingParams
+import nltk
+from nltk.tokenize import word_tokenize
 
-from translation_task import prompt, STAGES, detect_repetition, split_and_translate
+nltk.download('punkt', quiet=True)
+nltk.download('punkt_tab', quiet=True)
 
 app = FastAPI()
 
@@ -13,6 +17,70 @@ app = FastAPI()
 llm: LLM = None
 
 llm_name = "pfnet/plamo-2-translate"
+
+prompt = r'''<|plamo:op|>dataset
+translation
+<|plamo:op|>input lang=English
+{text}
+<|plamo:op|>output lang=Japanese
+'''
+
+# --- 生成 + 段階リトライ ---
+STAGES = [
+    dict(temp=0.5, top_p=0.9, rep=1.05, rep_ctx=128),
+    dict(temp=0.4, top_p=0.8, rep=1.12, rep_ctx=256),
+    dict(temp=0.3, top_p=0.7, rep=1.20, rep_ctx=512),
+]
+
+# --- 繰り返し検知（軽量） ---
+_sentence_splitter = re.compile(r'(?<=[.!?。！？])\s+')
+
+
+def detect_repetition(
+        text: str,
+        max_dup_sent_ratio: float = 0.3,
+        max_top_trigram_ratio: float = 0.06,
+        min_type_token_ratio: float = 0.25) -> Tuple[bool, Dict[str, Any]]:
+    sents = [s.strip() for s in _sentence_splitter.split(text) if s.strip()]
+    dup_ratio = 0.0 if not sents else 1.0 - (len(set(sents)) / len(sents))
+
+    toks = text.split()
+    ttr = len(set(toks)) / max(1, len(toks))
+
+    has_run = re.search(r'(.{8,}?)\1{2,}', text) is not None  # 8文字以上の塊×3連続
+
+    bad = (dup_ratio >= max_dup_sent_ratio
+           or ttr < min_type_token_ratio or has_run)
+    return bad, {
+        "dup_sentence_ratio": round(dup_ratio, 3),
+        "type_token_ratio": round(ttr, 3),
+        "has_consecutive_run": has_run,
+    }
+
+
+def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]:
+    """
+    トークン長が max_token_len を超えないように、
+    str_list を順番にまとめてリストのリストとして返す。
+    """
+    integrated = []
+    current_group: List[str] = []
+    current_len = 0
+
+    for s in str_list:
+        token_len = len(word_tokenize(s))
+        if current_len + token_len > max_token_len and current_group:
+            integrated.append(current_group)
+            current_group = [s + '\n\n']
+            current_len = token_len
+        else:
+            current_group.append(s + '\n\n')
+            current_len += token_len
+
+    if current_group:
+        integrated.append(current_group)
+
+    return integrated
 
 
 def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any]:
@@ -73,7 +141,17 @@ async def translate_text(request: Request):
     plain_text = await request.body()
     text_content = plain_text.decode('utf-8')
 
-    segments = split_and_translate(text_content, translate_with_retry, logger)
+    paragraphs = re.split(r'(?:\r?\n){2,}', text_content)
+    integrated = integrate_string(paragraphs, 500)
+    logger.info(f"段落数: {len(paragraphs)}, チャンク数: {len(integrated)}")
+
+    segments = []
+    for i, group in enumerate(integrated):
+        para = '\n\n'.join(group)
+        result = translate_with_retry(para)
+        segments.append({"original": para, "translation": result['text']})
+        logger.info(f"チャンク {i + 1}/{len(integrated)} 翻訳完了")
+
     return {"segments": segments, "llm": llm_name}
 
 

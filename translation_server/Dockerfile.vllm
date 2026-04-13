@@ -18,8 +18,7 @@ RUN pip install --no-cache-dir \
 # NLTKデータを事前ダウンロード
 RUN python3 -c "import nltk; nltk.download('punkt', quiet=True); nltk.download('punkt_tab', quiet=True)"
 
-COPY translation_server/translation_server_vllm.py /app/translation_server_vllm.py
-COPY translation_task/ /app/translation_task/
+COPY translation_server_vllm.py /app/translation_server_vllm.py
 
 EXPOSE 8000
 

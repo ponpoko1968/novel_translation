@@ -2,43 +2,32 @@ import sqlite3
 import logging
 from time import sleep
 from logging import getLogger
-from datetime import datetime, timezone
+from datetime import datetime,timezone
 import httpx
+import json
 from tinydb import TinyDB, Query
 import traceback
 import os
-from typing import Dict, Any
 
-from vllm import LLM
-from translation_task import (
-    MODEL_NAMES, MODEL_TRUST_REMOTE_CODE, MODEL_PLAMO,
-    create_translator, split_and_translate,
-)
+# 環境変数から翻訳サーバーのホストを取得
+TRANSLATE_SERVER_HOST = os.getenv('EXTERNAL_HOST', 'localhost:8000')
 
-# グローバルインスタンス
-llm: LLM = None
-translate_fn = None
-
-
-def load_model(model_type: str):
-    """vLLMモデルをロードし、翻訳関数を初期化する"""
-    global llm, translate_fn
+def test_connection():
+    """翻訳サーバーへの接続をテストする"""
     logger = getLogger("runner")
+    try:
+        test_url = f'http://{TRANSLATE_SERVER_HOST}/translate-raw'
+        logger.info(f"Testing connection to {test_url}")
+        response = httpx.post(test_url,
+                              content="test".encode('utf-8'),
+                              headers={"Content-Type": "text/plain"},
+                              timeout=10.0)
+        logger.info(f"Connection test successful: {response.status_code}")
+        return True
+    except Exception as e:
+        logger.error(f"Connection test failed: {e}")
+        return False
 
-    model_name = MODEL_NAMES.get(model_type)
-    if model_name is None:
-        raise ValueError(f"未知のモデルタイプ: {model_type}。使用可能: {list(MODEL_NAMES.keys())}")
-
-    logger.info(f"モデルをロード中: {model_name} (type={model_type})")
-    llm = LLM(
-        model=model_name,
-        trust_remote_code=MODEL_TRUST_REMOTE_CODE.get(model_type, False),
-        dtype="bfloat16",
-    )
-    logger.info("モデルのロード完了")
-
-    translate_fn = create_translator(model_type, llm, logger)
-    logger.info(f"翻訳関数を初期化しました (model_type={model_type})")
 
 
 def translate_from_url(url: str):
@@ -48,14 +37,23 @@ def translate_from_url(url: str):
         logger.error(f"URL is not reachable: {url}")
         raise Exception(f"URL is not redirect: {url}")
     text = httpx.get(url, follow_redirects=True).text
-    segments = split_and_translate(text, translate_fn, logger)
+    response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
+                          content=text.encode('utf-8'),
+                          headers={"Content-Type": "text/plain"},
+                          timeout=600.0,
+                          )
+    segments = response.json()['segments']
     yield (len(segments), len(segments))
     return segments
 
 
 def translate(text: str):
-    logger = getLogger("runner")
-    segments = split_and_translate(text, translate_fn, logger)
+    response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
+                          content=text.encode('utf-8'),
+                          headers={"Content-Type": "text/plain"},
+                          timeout=600.0,
+                          )
+    segments = response.json()['segments']
     yield (len(segments), len(segments))
     return segments
 
@@ -99,7 +97,7 @@ def check_queue(database_path: str, tinydb_path: str):
             try:
                 while True:
                     conn = sqlite3.connect(database_path)
-                    progress, total = next(g)
+                    progress,total = next(g)
                     conn.execute(
                         'UPDATE task_queue SET status=100, progress=?, total=?, updated_at=current_timestamp WHERE task_id=?', (progress, total, task_id))
                     conn.commit()
@@ -133,6 +131,7 @@ def check_queue(database_path: str, tinydb_path: str):
         if conn is not None:
             conn.close()
         logger.info(f"Task {row[2]} completed.")
+
 
 
 def main_loop(database_path: str, tinydb_path: str):
@@ -173,6 +172,14 @@ def main():
     handler.setFormatter(formatter)
     logger.addHandler(handler)
     logger.info('started.')
+
+    # 翻訳サーバーへの接続をテスト
+    if not test_connection():
+        logger.error("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
+        logger.error(f"接続先: http://{TRANSLATE_SERVER_HOST}")
+        return -1
+    else:
+        logger.info("翻訳サーバーへの接続に成功しました。")
 
     args = parse_args()
 

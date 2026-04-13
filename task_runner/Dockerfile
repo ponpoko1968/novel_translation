@@ -1,29 +1,22 @@
 # Task Runner Dockerfile
-# NVIDIA GPU (Linux) 用
-# ベースイメージ: vllm公式イメージ (CUDA・vllm同梱)
-FROM vllm/vllm-openai:latest-cu130
+FROM python:3.13-slim
 
 WORKDIR /app
 
-# Pythonの出力バッファリングを無効化
-ENV PYTHONUNBUFFERED=1
+# システムの依存関係をインストール
+RUN apt-get update && apt-get install -y \
+    sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
 
-# 追加依存パッケージをインストール
-RUN pip install --no-cache-dir \
-    nltk \
-    tinydb \
-    httpx
-
-# NLTKデータを事前ダウンロード
-RUN python3 -c "import nltk; nltk.download('punkt', quiet=True); nltk.download('punkt_tab', quiet=True)"
+# Pythonの依存関係をコピーしてインストール
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
 # アプリケーションのソースコードをコピー
-COPY task_runner/ /app/
-COPY translation_task/ /app/translation_task/
+COPY . .
 
 # データディレクトリを作成
 RUN mkdir -p /app/data
 
 # タスクランナーを実行
-ENTRYPOINT ["python3"]
-CMD ["runner.py", "/app/data/database.db", "/app/data/database.json"]
+CMD ["python", "runner.py", "/app/data/database.db", "/app/data/database.json"]
