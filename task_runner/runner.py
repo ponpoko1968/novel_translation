@@ -40,7 +40,7 @@ def translate_from_url(url: str):
     response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
                           content=text.encode('utf-8'),
                           headers={"Content-Type": "text/plain"},
-                          timeout=600.0,
+                          timeout=1200.0,
                           )
     segments = response.json()['segments']
     yield (len(segments), len(segments))
@@ -51,7 +51,7 @@ def translate(text: str):
     response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
                           content=text.encode('utf-8'),
                           headers={"Content-Type": "text/plain"},
-                          timeout=600.0,
+                          timeout=1200.0,
                           )
     segments = response.json()['segments']
     yield (len(segments), len(segments))
