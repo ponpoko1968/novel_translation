@@ -273,7 +273,6 @@ def main():
     if not test_connection():
         logger.error("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
         logger.error(f"接続先: http://{TRANSLATE_SERVER_HOST}")
-        return -1
     else:
         logger.info("翻訳サーバーへの接続に成功しました。")
 
