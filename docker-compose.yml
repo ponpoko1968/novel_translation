@@ -1,4 +1,24 @@
 services:
+  translation_server:
+    build:
+      context: ./translation_server
+      dockerfile: Dockerfile.vllm
+    ports:
+      - "8000:8000"
+    environment:
+      - TZ=Asia/Tokyo
+    volumes:
+      - huggingface_cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - app_network
+
   api:
     build:
       context: ./api
@@ -38,13 +58,18 @@ services:
     environment:
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
-      - EXTERNAL_HOST=${TRANSLATE_SERVER_HOST:-host.docker.internal:8000}
+      - EXTERNAL_HOST=${TRANSLATE_SERVER_HOST:-localhost:8000}
       - TZ=Asia/Tokyo
     volumes:
       - ./data:/app/data
       - ./nltk_data:/root/nltk_data
+    depends_on:
+      - translation_server
     network_mode: host
 
 networks:
   app_network:
     driver: bridge
+
+volumes:
+  huggingface_cache:
