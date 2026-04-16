@@ -11,8 +11,8 @@
 
 ```
 uv venv
-source .venv/bin/activate
-uv pip install -r requirements.txt
+source venv-translation-server/bin/activate
+# uv pip install -r requirements.txt # 必要に応じて
 uvicorn translation_server:app --log-config  ./log_config.yaml
 ```
 
