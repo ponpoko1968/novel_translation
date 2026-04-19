@@ -64,8 +64,6 @@ services:
     volumes:
       - ./data:/app/data
       - ./nltk_data:/root/nltk_data
-    depends_on:
-      - translation_server
     network_mode: host
 
 networks:
