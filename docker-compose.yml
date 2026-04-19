@@ -16,6 +16,7 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+    profiles: ["vllm"]
     networks:
       - app_network
 
