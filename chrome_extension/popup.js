@@ -6,11 +6,9 @@ const titleInput = document.getElementById("title");
 const authorInput = document.getElementById("author");
 const urlInput = document.getElementById("url");
 const synopsisInput = document.getElementById("synopsis");
+const bodyContentInput = document.getElementById("bodyContent");
 const previewEl = document.getElementById("preview");
 const apiUrlInput = document.getElementById("apiUrl");
-
-// 抽出されたテキストを保持
-let extractedContent = "";
 
 // 保存済みのAPI URLを読み込む
 chrome.storage.local.get("apiUrl", (data) => {
@@ -70,13 +68,13 @@ extractBtn.addEventListener("click", async () => {
       return;
     }
 
-    extractedContent = result.textContent;
     titleInput.value = result.title;
     authorInput.value = result.byline;
     urlInput.value = tab.url;
     synopsisInput.value = result.excerpt;
+    bodyContentInput.value = result.textContent;
 
-    const charCount = extractedContent.length;
+    const charCount = result.textContent.length;
     previewEl.textContent = `抽出文字数: ${charCount.toLocaleString()}文字`;
 
     formEl.style.display = "block";
@@ -89,17 +87,14 @@ extractBtn.addEventListener("click", async () => {
 // 翻訳サーバに送信
 sendBtn.addEventListener("click", async () => {
   const title = titleInput.value.trim();
-  const author = authorInput.value.trim();
+  const author = authorInput.value.trim() || "anonymous author";
+  const bodyContent = bodyContentInput.value.trim();
 
   if (!title) {
     showStatus("タイトルは必須です", "error");
     return;
   }
-  if (!author) {
-    showStatus("著者は必須です", "error");
-    return;
-  }
-  if (!extractedContent) {
+  if (!bodyContent) {
     showStatus("先に本文を抽出してください", "error");
     return;
   }
@@ -109,7 +104,7 @@ sendBtn.addEventListener("click", async () => {
 
   const apiUrl = apiUrlInput.value.replace(/\/+$/, "");
   const payload = {
-    content: extractedContent,
+    content: bodyContent,
     title: title,
     author: author,
     url: urlInput.value || undefined,
