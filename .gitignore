@@ -2,3 +2,4 @@
 data/*
 nltk_data/*
 hf_token.txt
+.DS_Store
