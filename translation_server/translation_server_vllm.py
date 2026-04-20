@@ -88,14 +88,15 @@ def startup_event():
     logger = getLogger("uvicorn.app")
     logger.info(f"start up: {llm_name} (type={_model_type})")
 
-    tokenizer = AutoTokenizer.from_pretrained(llm_name)
 
     if _model_type == MODEL_TRANSLATEGEMMA:
+        tokenizer = AutoTokenizer.from_pretrained(llm_name)
         llm = LLM(
             model=llm_name,
             dtype="bfloat16",
         )
     else:
+        tokenizer = AutoTokenizer.from_pretrained(llm_name, trust_remote_code=True,)
         llm = LLM(
             model=llm_name,
             trust_remote_code=True,
