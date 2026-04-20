@@ -7,6 +7,8 @@ services:
       - "8000:8000"
     environment:
       - TZ=Asia/Tokyo
+      - TRANSLATION_MODEL=${TRANSLATION_MODEL:-plamo}
+      - TRANSLATION_MODEL_NAME=${TRANSLATION_MODEL_NAME:-}
     volumes:
       - huggingface_cache:/root/.cache/huggingface
     deploy:

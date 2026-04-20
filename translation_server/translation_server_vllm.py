@@ -1,14 +1,22 @@
+import os
 import uvicorn
 from logging import getLogger, basicConfig
 from typing import Dict, Any
 
 from fastapi import FastAPI, Request
+from transformers import AutoTokenizer
 from vllm import LLM, SamplingParams
 
 from translation_common import (
-    PROMPT_TEMPLATE,
-    STAGES,
+    MODEL_PLAMO,
+    MODEL_TRANSLATEGEMMA,
+    PLAMO_DEFAULT_MODEL_NAME,
+    TRANSLATEGEMMA_DEFAULT_MODEL_NAME,
+    PLAMO_PROMPT_TEMPLATE,
+    PLAMO_STAGES,
+    TRANSLATEGEMMA_STAGES,
     TranslateTextRequest,
+    build_translategemma_messages,
     detect_repetition,
 )
 
@@ -16,14 +24,38 @@ app = FastAPI()
 
 # グローバルモデルインスタンス
 llm: LLM = None
+tokenizer = None
 
-llm_name = "pfnet/plamo-2-translate"
+# --- 環境変数からモデル種別とモデル名を決定 ---
+_model_type = os.environ.get("TRANSLATION_MODEL", MODEL_PLAMO).lower()
+if _model_type == MODEL_TRANSLATEGEMMA:
+    llm_name = os.environ.get("TRANSLATION_MODEL_NAME", TRANSLATEGEMMA_DEFAULT_MODEL_NAME)
+    STAGES = TRANSLATEGEMMA_STAGES
+    _stop_tokens = ["<end_of_turn>"]
+else:
+    _model_type = MODEL_PLAMO
+    llm_name = os.environ.get("TRANSLATION_MODEL_NAME", PLAMO_DEFAULT_MODEL_NAME)
+    STAGES = PLAMO_STAGES
+    _stop_tokens = ["<|plamo:op|>"]
+
+
+def build_prompt(text: str) -> str:
+    if _model_type == MODEL_TRANSLATEGEMMA:
+        messages = build_translategemma_messages(text)
+        return tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=False,
+        )
+    else:
+        return PLAMO_PROMPT_TEMPLATE.format(text=text)
 
 
 def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any]:
     global llm
     logger = getLogger("uvicorn.app")
-    _prompt = PROMPT_TEMPLATE.format(text=src_text)
+    _prompt = build_prompt(src_text)
+    logging.debug(f"_prompt={_prompt}")
     last = {"text": "", "metrics": {}}
 
     for i, s in enumerate(STAGES, start=1):
@@ -32,7 +64,7 @@ def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any
             top_p=s["top_p"],
             repetition_penalty=s["rep"],
             max_tokens=max_tokens,
-            stop=["<|plamo:op|>"],
+            stop=_stop_tokens,
         )
         outputs = llm.generate([_prompt], sampling_params)
         text = outputs[0].outputs[0].text.strip()
@@ -50,15 +82,25 @@ def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any
 @app.on_event("startup")
 def startup_event():
     global llm
+    global tokenizer
     FORMAT = '%(asctime)s %(message)s'
     basicConfig(format=FORMAT)
     logger = getLogger("uvicorn.app")
-    logger.info(f"start up: {llm_name}")
-    llm = LLM(
-        model=llm_name,
-        trust_remote_code=True,
-        dtype="bfloat16",
-    )
+    logger.info(f"start up: {llm_name} (type={_model_type})")
+
+    tokenizer = AutoTokenizer.from_pretrained(llm_name)
+
+    if _model_type == MODEL_TRANSLATEGEMMA:
+        llm = LLM(
+            model=llm_name,
+            dtype="bfloat16",
+        )
+    else:
+        llm = LLM(
+            model=llm_name,
+            trust_remote_code=True,
+            dtype="bfloat16",
+        )
     logger.info("モデルのロード完了")
 
 
@@ -78,9 +120,9 @@ async def translate_text(req: TranslateTextRequest):
         top_p=req.top_p,
         repetition_penalty=req.rep,
         max_tokens=req.max_tokens,
-        stop=["<|plamo:op|>"],
+        stop=_stop_tokens,
     )
-    _prompt = PROMPT_TEMPLATE.format(text=req.text)
+    _prompt = build_prompt(req.text)
     outputs = llm.generate([_prompt], sampling_params)
     text = outputs[0].outputs[0].text.strip()
     return {"original": req.text, "translation": text, "llm": llm_name}
