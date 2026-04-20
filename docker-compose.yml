@@ -22,6 +22,41 @@ services:
     networks:
       - app_network
 
+  gemma4:
+    image: vllm/vllm-openai:gemma4-cu130
+    ipc: host
+    shm_size: 16g
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    volumes:
+      - vllm_cache:/root/.cache/vllm
+      - huggingface_cache:/root/.cache/huggingface
+    command:
+      - --model
+      - google/gemma-4-E4B-it
+      - --tensor-parallel-size
+      - "1"
+      - --max-model-len
+      - "32768"
+      - --gpu-memory-utilization
+      - "0.30"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    profiles: ["gemma4"]
+    networks:
+      - app_network
+
   api:
     build:
       context: ./api
@@ -74,3 +109,4 @@ networks:
 
 volumes:
   huggingface_cache:
+  vllm_cache:

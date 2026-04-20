@@ -101,6 +101,7 @@ def startup_event():
             model=llm_name,
             trust_remote_code=True,
             dtype="bfloat16",
+            gpu_memory_utilization=0.6,
         )
     logger.info("モデルのロード完了")
 
