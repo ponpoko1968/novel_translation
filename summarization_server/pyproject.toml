@@ -1,0 +1,7 @@
+[project]
+name = "summarization-server"
+version = "0.1.0"
+description = "テキスト要約サーバー (google/gemma-4-E4B-it)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
