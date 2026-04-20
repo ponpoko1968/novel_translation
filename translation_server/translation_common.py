@@ -3,19 +3,39 @@ from typing import Any, Dict, List, Tuple
 
 from pydantic import BaseModel
 
-# --- プロンプトテンプレート ---
-PROMPT_TEMPLATE = r'''<|plamo:op|>dataset
+# --- モデル識別子 ---
+MODEL_PLAMO = "plamo"
+MODEL_TRANSLATEGEMMA = "translategemma"
+
+# --- デフォルトモデル名 ---
+PLAMO_DEFAULT_MODEL_NAME = "pfnet/plamo-2-translate"
+TRANSLATEGEMMA_DEFAULT_MODEL_NAME = "Infomaniak-AI/vllm-translategemma-12b-it"
+
+# --- plamoプロンプトテンプレート ---
+PLAMO_PROMPT_TEMPLATE = r'''<|plamo:op|>dataset
 translation
 <|plamo:op|>input lang=English
 {text}
 <|plamo:op|>output lang=Japanese
 '''
 
+# 後方互換
+PROMPT_TEMPLATE = PLAMO_PROMPT_TEMPLATE
+
 # --- 生成 + 段階リトライのステージ設定 ---
-STAGES = [
+PLAMO_STAGES = [
     dict(temp=0.5, top_p=0.9, rep=1.05, rep_ctx=128),
     dict(temp=0.4, top_p=0.8, rep=1.12, rep_ctx=256),
     dict(temp=0.3, top_p=0.7, rep=1.20, rep_ctx=512),
+]
+
+# 後方互換
+STAGES = PLAMO_STAGES
+
+TRANSLATEGEMMA_STAGES = [
+    dict(temp=0.1, top_p=0.9, rep=1.0, rep_ctx=128),
+    dict(temp=0.3, top_p=0.85, rep=1.05, rep_ctx=256),
+    dict(temp=0.5, top_p=0.8, rep=1.10, rep_ctx=512),
 ]
 
 # --- 繰り返し検知（軽量） ---
@@ -29,6 +49,16 @@ class TranslateTextRequest(BaseModel):
     rep: float = 1.05
     rep_ctx: int = 128
     max_tokens: int = 4096
+
+
+def build_translategemma_messages(text: str) -> List[Dict]:
+    """TranslateGemmaのapply_chat_template用メッセージを構築する"""
+    return [
+        {
+            "role": "user",
+            "content": f"<<<source>>>en<<<target>>>ja<<<text>>>{text}"
+        }
+    ]
 
 
 def detect_repetition(
