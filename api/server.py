@@ -194,6 +194,7 @@ def build_markdown(task_id):
             "--metadata", f"title={title}",
             "--metadata", f"author={author_name}",
             "--metadata", "page-progression-direction=rtl",
+            "--metadata", "lang=ja-JP",
             "--css", css_file
         ]
         if image_path:
@@ -245,6 +246,7 @@ def download_epub(task_id):
         cmdline = [
             "pandoc", "-f", "markdown", file_path, "-o", epub_path,
             "--split-level=1",
+            "--metadata", "lang=ja-JP",
             "--metadata", f"title={title}",
             "--metadata", f"author={author_name}",
             "--metadata", "page-progression-direction=rtl",
