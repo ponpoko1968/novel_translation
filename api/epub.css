@@ -11,14 +11,11 @@ html {
     writing-mode: vertical-rl;
     text-orientation: upright;
     -webkit-text-orientation: upright;
-    font-family: "MyMincho", serif;
-/*     font-size: 0.75em; */
 }
 
 pre, code {
     background-color: #f5f5f5;
 }
 body {
-    font-family: "MyMincho", serif;
-    /* font-size: 0.75em; */
+    font-family: serif;
 }
