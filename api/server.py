@@ -17,6 +17,7 @@ import json
 import requests
 from urllib.parse import urlparse
 import httpx
+from ebooklib import epub
 
 # ログメッセージに含める情報を指定します
 log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -168,15 +169,10 @@ def close_db(exception):
 def generate_epub(task_id: str, temp_dir: str, font_file: str = 'fonts/NotoSerifJP-VariableFont_wght.ttf') -> tuple:
     """
     task_idからePubファイルを生成する共通処理
-    
-    Args:
-        task_id: タスクID
-        temp_dir: 一時ディレクトリのパス
-        font_file: 使用するフォントファイルのパス（デフォルト: NotoSerifJP-VariableFont_wght.ttf）
-    
+
     Returns:
         (epub_path, title, author_name) のタプル
-    
+
     Raises:
         ValueError: タスクが見つからない場合
         Exception: データベースエラーやePub生成エラー
@@ -184,52 +180,109 @@ def generate_epub(task_id: str, temp_dir: str, font_file: str = 'fonts/NotoSerif
     jsondb = get_json_db()
     db = get_db()
     cursor = db.cursor()
-    
-    # タスクIDからタイトルと著者名を取得
+
     result = cursor.execute(
         "SELECT tq.title as title, tq.author AS author_name FROM task_queue tq WHERE tq.task_id = ?",
         (task_id, )).fetchone()
-    
+
     if not result:
         cursor.close()
         raise ValueError("Task not found")
-    
+
     title, author_name = result
     cursor.close()
-    
-    # テンポラリディレクトリにマークダウンファイルを出力
-    file_path = markdown.write_markdown_from_translated(
-        task_id, jsondb, output_dir=temp_dir)
+
+    # TinyDBから翻訳データを取得
+    Task = tinydb.Query()
+    tinydb_result = jsondb.get(Task.task_id == task_id)
+    jsondb.close()
+    if not tinydb_result or 'translations' not in tinydb_result:
+        raise Exception(f"No translated data found for task_id={task_id}")
+
+    translations = tinydb_result['translations']
+
+    # CSSファイルを読み込む
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    css_file = os.path.join(script_dir, 'epub.css')
-    
-    # カバー画像をダウンロード
+    css_path = os.path.join(script_dir, 'epub.css')
+    with open(css_path, 'r', encoding='utf-8') as f:
+        css_content = f.read()
+
+    book = epub.EpubBook()
+    book.set_identifier(task_id)
+    book.set_title(title)
+    book.set_language('ja')
+    book.add_author(author_name)
+    book.set_direction('rtl')
+
+    # CSSを追加
+    css_item = epub.EpubItem(
+        uid='style',
+        file_name='style/epub.css',
+        media_type='text/css',
+        content=css_content.encode('utf-8')
+    )
+    book.add_item(css_item)
+
+    # フォントファイルが存在すれば埋め込む
+    font_path = os.path.join(script_dir, font_file)
+    if os.path.exists(font_path):
+        with open(font_path, 'rb') as f:
+            font_content = f.read()
+        font_item = epub.EpubItem(
+            uid='font-main',
+            file_name=font_file,
+            media_type='application/font-sfnt',
+            content=font_content
+        )
+        book.add_item(font_item)
+
+    # カバー画像をダウンロードして追加
     image_path = download_image('https://picsum.photos/768/1024', temp_dir)
-    
-    # pandocでePubに変換
-    epub_path = os.path.join(temp_dir, f"{title}.epub")
-    cmdline = [
-        "pandoc",
-        "-f", "markdown",
-        file_path,
-        "-o", epub_path,
-        "--resource-path=.:fonts",
-        "--embed-resources=true",
-        f"--epub-embed-font={font_file}",
-        "--split-level=1",
-        "--metadata", f"title={title}",
-        "--metadata", "lang=ja-JP",
-        "--metadata", f"author={author_name}",
-        "--metadata", "page-progression-direction=rtl",
-        "--css", css_file
-    ]
     if image_path:
-        cmdline.extend(["--epub-cover-image", image_path])
-    
-    logging.debug(f"Running command: {' '.join(cmdline)}")
-    subprocess.run(cmdline, check=True)
+        with open(image_path, 'rb') as f:
+            image_content = f.read()
+        ext = os.path.splitext(image_path)[1].lower()
+        book.set_cover(f'images/cover{ext}', image_content)
+
+    # 翻訳テキストをHTMLに変換
+    paragraphs = []
+    for item in translations:
+        translated = item.get('translation', '').lstrip() if isinstance(item, dict) else ''
+        if translated:
+            escaped = translated.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+            paragraphs.append(f'<p>{escaped}</p>')
+
+    title_escaped = title.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+    chapter_html = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<!DOCTYPE html>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"'
+        ' xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">'
+        #'<head><meta charset="utf-8"/>'
+        '<head>'
+        '<meta http-equiv="content-type" content="text/html; charset=UTF-8"/>'
+        f'<title>{title_escaped}</title>'
+        '<link rel="stylesheet" type="text/css" href="../style/epub.css"/>'
+        '</head>'
+        f'<body><h1>{title_escaped}</h1>'
+        + ''.join(paragraphs)
+        + '</body></html>'
+    )
+
+    chapter = epub.EpubHtml(title=title, file_name='chapter1.xhtml', lang='ja')
+    chapter.content = chapter_html.encode('utf-8')
+    chapter.add_item(css_item)
+    book.add_item(chapter)
+
+    book.toc = (epub.Link('chapter1.xhtml', title, 'chapter1'),)
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ['nav', chapter]
+
+    epub_path = os.path.join(temp_dir, f"{title}.epub")
+    epub.write_epub(epub_path, book)
     logging.info(f"ePubファイルを生成しました: {epub_path}")
-    
+
     return epub_path, title, author_name
 
 

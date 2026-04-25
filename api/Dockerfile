@@ -9,7 +9,7 @@ WORKDIR /app
 
 # システムの依存関係をインストール
 RUN apt-get update && apt-get install -y \
-    sqlite3 pandoc\
+    sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Pythonの依存関係をコピーしてインストール
