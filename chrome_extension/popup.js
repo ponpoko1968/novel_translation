@@ -52,10 +52,17 @@ extractBtn.addEventListener("click", async () => {
         if (!article) {
           return { error: "本文を抽出できませんでした" };
         }
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(article.content || "", "text/html");
+        const paragraphs = Array.from(doc.querySelectorAll("p"));
+        const textContent = paragraphs
+          .map((p) => p.textContent.trim())
+          .filter((t) => t)
+          .join("\n\n");
         return {
           title: article.title || "",
           byline: article.byline || "",
-          textContent: article.textContent || "",
+          textContent: textContent || article.textContent || "",
           excerpt: article.excerpt || "",
         };
       },
