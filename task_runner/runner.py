@@ -1,16 +1,105 @@
+import re
 import sqlite3
 import logging
 from time import sleep
 from logging import getLogger
-from datetime import datetime,timezone
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Tuple
 import httpx
 import json
 from tinydb import TinyDB, Query
 import traceback
 import os
+import nltk
+from nltk.tokenize import word_tokenize
+
+nltk.download('punkt', quiet=True)
+nltk.download('punkt_tab', quiet=True)
 
 # 環境変数から翻訳サーバーのホストを取得
 TRANSLATE_SERVER_HOST = os.getenv('EXTERNAL_HOST', 'localhost:8000')
+
+# --- 生成 + 段階リトライのステージ設定 ---
+STAGES = [
+    dict(temp=0.5, top_p=0.9, rep=1.05, rep_ctx=128),
+    dict(temp=0.4, top_p=0.8, rep=1.12, rep_ctx=256),
+    dict(temp=0.3, top_p=0.7, rep=1.20, rep_ctx=512),
+]
+
+# --- 繰り返し検知（軽量） ---
+_sentence_splitter = re.compile(r'(?<=[.!?。！？])\s+')
+
+
+def detect_repetition(
+        text: str,
+        max_dup_sent_ratio: float = 0.3,
+        max_top_trigram_ratio: float = 0.06,
+        min_type_token_ratio: float = 0.25) -> Tuple[bool, Dict[str, Any]]:
+    sents = [s.strip() for s in _sentence_splitter.split(text) if s.strip()]
+    dup_ratio = 0.0 if not sents else 1.0 - (len(set(sents)) / len(sents))
+
+    toks = text.split()
+    ttr = len(set(toks)) / max(1, len(toks))
+
+    has_run = re.search(r'(.{8,}?)\1{2,}', text) is not None  # 8文字以上の塊×3連続
+
+    bad = (dup_ratio >= max_dup_sent_ratio
+           or ttr < min_type_token_ratio or has_run)
+    return bad, {
+        "dup_sentence_ratio": round(dup_ratio, 3),
+        "type_token_ratio": round(ttr, 3),
+        "has_consecutive_run": has_run,
+    }
+
+
+def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]:
+    """
+    トークン長が max_token_len を超えないように、
+    str_list を順番にまとめてリストのリストとして返す。
+    """
+    integrated = []
+    current_group: List[str] = []
+    current_len = 0
+
+    for s in str_list:
+        token_len = len(word_tokenize(s))
+        if current_len + token_len > max_token_len and current_group:
+            integrated.append(current_group)
+            current_group = [s + '\n\n']
+            current_len = token_len
+        else:
+            current_group.append(s + '\n\n')
+            current_len += token_len
+
+    if current_group:
+        integrated.append(current_group)
+
+    return integrated
+
+
+def translate_chunk_with_retry(chunk_text: str) -> str:
+    """1チャンクをリトライしながら翻訳する"""
+    logger = getLogger("runner")
+    last_translation = ""
+    for i, stage in enumerate(STAGES, start=1):
+        response = httpx.post(
+            f'http://{TRANSLATE_SERVER_HOST}/translate-text',
+            json={
+                "text": chunk_text,
+                "temp": stage["temp"],
+                "top_p": stage["top_p"],
+                "rep": stage["rep"],
+                "rep_ctx": stage["rep_ctx"],
+            },
+            timeout=1200.0,
+        )
+        last_translation = response.json()["translation"]
+        bad, metrics = detect_repetition(last_translation)
+        if not bad:
+            return last_translation
+        logger.info(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+    return last_translation  # 全段階NGでも最後の結果を返す
+
 
 def test_connection():
     """翻訳サーバーへの接続をテストする"""
@@ -29,7 +118,6 @@ def test_connection():
         return False
 
 
-
 def translate_from_url(url: str):
     logger = getLogger("runner")
     result = httpx.get(url)
@@ -37,24 +125,36 @@ def translate_from_url(url: str):
         logger.error(f"URL is not reachable: {url}")
         raise Exception(f"URL is not redirect: {url}")
     text = httpx.get(url, follow_redirects=True).text
-    response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
-                          content=text.encode('utf-8'),
-                          headers={"Content-Type": "text/plain"},
-                          timeout=1200.0,
-                          )
-    segments = response.json()['segments']
-    yield (len(segments), len(segments))
+
+    paragraphs = re.split(r'(?:\r?\n){2,}', text)
+    chunks = integrate_string(paragraphs, 500)
+    total = len(chunks)
+    logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
+
+    segments = []
+    for i, group in enumerate(chunks):
+        chunk_text = '\n\n'.join(group)
+        translation = translate_chunk_with_retry(chunk_text)
+        segments.append({"original": chunk_text, "translation": translation})
+        logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
+        yield (i + 1, total)
     return segments
 
 
 def translate(text: str):
-    response = httpx.post(f'http://{TRANSLATE_SERVER_HOST}/translate-text',
-                          content=text.encode('utf-8'),
-                          headers={"Content-Type": "text/plain"},
-                          timeout=1200.0,
-                          )
-    segments = response.json()['segments']
-    yield (len(segments), len(segments))
+    logger = getLogger("runner")
+    paragraphs = re.split(r'(?:\r?\n){2,}', text)
+    chunks = integrate_string(paragraphs, 500)
+    total = len(chunks)
+    logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
+
+    segments = []
+    for i, group in enumerate(chunks):
+        chunk_text = '\n\n'.join(group)
+        translation = translate_chunk_with_retry(chunk_text)
+        segments.append({"original": chunk_text, "translation": translation})
+        logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
+        yield (i + 1, total)
     return segments
 
 
@@ -97,7 +197,7 @@ def check_queue(database_path: str, tinydb_path: str):
             try:
                 while True:
                     conn = sqlite3.connect(database_path)
-                    progress,total = next(g)
+                    progress, total = next(g)
                     conn.execute(
                         'UPDATE task_queue SET status=100, progress=?, total=?, updated_at=current_timestamp WHERE task_id=?', (progress, total, task_id))
                     conn.commit()
@@ -131,7 +231,6 @@ def check_queue(database_path: str, tinydb_path: str):
         if conn is not None:
             conn.close()
         logger.info(f"Task {row[2]} completed.")
-
 
 
 def main_loop(database_path: str, tinydb_path: str):
@@ -172,9 +271,8 @@ def main():
 
     # 翻訳サーバーへの接続をテスト
     if not test_connection():
-        logger.error("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
-        logger.error(f"接続先: http://{TRANSLATE_SERVER_HOST}")
-        return -1
+        logger.warning("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
+        logger.warning(f"接続先: http://{TRANSLATE_SERVER_HOST}")
     else:
         logger.info("翻訳サーバーへの接続に成功しました。")
 

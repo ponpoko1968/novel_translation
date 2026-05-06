@@ -1,92 +1,61 @@
+import os
 import uvicorn
-import re
 from logging import getLogger, basicConfig
-from typing import Dict, Any, Tuple, List
+from typing import Dict, Any
 
 from fastapi import FastAPI, Request
+from transformers import AutoTokenizer
 from vllm import LLM, SamplingParams
-import nltk
-from nltk.tokenize import word_tokenize
 
-nltk.download('punkt', quiet=True)
-nltk.download('punkt_tab', quiet=True)
+from translation_common import (
+    MODEL_PLAMO,
+    MODEL_TRANSLATEGEMMA,
+    PLAMO_DEFAULT_MODEL_NAME,
+    TRANSLATEGEMMA_DEFAULT_MODEL_NAME,
+    PLAMO_PROMPT_TEMPLATE,
+    PLAMO_STAGES,
+    TRANSLATEGEMMA_STAGES,
+    TranslateTextRequest,
+    build_translategemma_messages,
+    detect_repetition,
+)
 
 app = FastAPI()
 
 # グローバルモデルインスタンス
 llm: LLM = None
+tokenizer = None
 
-llm_name = "pfnet/plamo-2-translate"
-
-prompt = r'''<|plamo:op|>dataset
-translation
-<|plamo:op|>input lang=English
-{text}
-<|plamo:op|>output lang=Japanese
-'''
-
-# --- 生成 + 段階リトライ ---
-STAGES = [
-    dict(temp=0.5, top_p=0.9, rep=1.05, rep_ctx=128),
-    dict(temp=0.4, top_p=0.8, rep=1.12, rep_ctx=256),
-    dict(temp=0.3, top_p=0.7, rep=1.20, rep_ctx=512),
-]
-
-# --- 繰り返し検知（軽量） ---
-_sentence_splitter = re.compile(r'(?<=[.!?。！？])\s+')
+# --- 環境変数からモデル種別とモデル名を決定 ---
+_model_type = os.environ.get("TRANSLATION_MODEL", MODEL_PLAMO).lower()
+if _model_type == MODEL_TRANSLATEGEMMA:
+    llm_name = os.environ.get("TRANSLATION_MODEL_NAME", TRANSLATEGEMMA_DEFAULT_MODEL_NAME)
+    STAGES = TRANSLATEGEMMA_STAGES
+    _stop_tokens = ["<end_of_turn>"]
+else:
+    _model_type = MODEL_PLAMO
+    llm_name = os.environ.get("TRANSLATION_MODEL_NAME", PLAMO_DEFAULT_MODEL_NAME)
+    STAGES = PLAMO_STAGES
+    _stop_tokens = ["<|plamo:op|>"]
 
 
-def detect_repetition(
-        text: str,
-        max_dup_sent_ratio: float = 0.3,
-        max_top_trigram_ratio: float = 0.06,
-        min_type_token_ratio: float = 0.25) -> Tuple[bool, Dict[str, Any]]:
-    sents = [s.strip() for s in _sentence_splitter.split(text) if s.strip()]
-    dup_ratio = 0.0 if not sents else 1.0 - (len(set(sents)) / len(sents))
-
-    toks = text.split()
-    ttr = len(set(toks)) / max(1, len(toks))
-
-    has_run = re.search(r'(.{8,}?)\1{2,}', text) is not None  # 8文字以上の塊×3連続
-
-    bad = (dup_ratio >= max_dup_sent_ratio
-           or ttr < min_type_token_ratio or has_run)
-    return bad, {
-        "dup_sentence_ratio": round(dup_ratio, 3),
-        "type_token_ratio": round(ttr, 3),
-        "has_consecutive_run": has_run,
-    }
-
-
-def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]:
-    """
-    トークン長が max_token_len を超えないように、
-    str_list を順番にまとめてリストのリストとして返す。
-    """
-    integrated = []
-    current_group: List[str] = []
-    current_len = 0
-
-    for s in str_list:
-        token_len = len(word_tokenize(s))
-        if current_len + token_len > max_token_len and current_group:
-            integrated.append(current_group)
-            current_group = [s + '\n\n']
-            current_len = token_len
-        else:
-            current_group.append(s + '\n\n')
-            current_len += token_len
-
-    if current_group:
-        integrated.append(current_group)
-
-    return integrated
+def build_prompt(text: str) -> str:
+    if _model_type == MODEL_TRANSLATEGEMMA:
+        messages = build_translategemma_messages(text)
+        return tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=False,
+        )
+    else:
+        return PLAMO_PROMPT_TEMPLATE.format(text=text)
 
 
 def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any]:
     global llm
     logger = getLogger("uvicorn.app")
-    _prompt = prompt.format(text=src_text)
+    _prompt = build_prompt(src_text)
+    logging.debug(f"_prompt={_prompt}")
     last = {"text": "", "metrics": {}}
 
     for i, s in enumerate(STAGES, start=1):
@@ -95,7 +64,7 @@ def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any
             top_p=s["top_p"],
             repetition_penalty=s["rep"],
             max_tokens=max_tokens,
-            stop=["<|plamo:op|>"],
+            stop=_stop_tokens,
         )
         outputs = llm.generate([_prompt], sampling_params)
         text = outputs[0].outputs[0].text.strip()
@@ -113,15 +82,27 @@ def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any
 @app.on_event("startup")
 def startup_event():
     global llm
+    global tokenizer
     FORMAT = '%(asctime)s %(message)s'
     basicConfig(format=FORMAT)
     logger = getLogger("uvicorn.app")
-    logger.info(f"start up: {llm_name}")
-    llm = LLM(
-        model=llm_name,
-        trust_remote_code=True,
-        dtype="bfloat16",
-    )
+    logger.info(f"start up: {llm_name} (type={_model_type})")
+
+
+    if _model_type == MODEL_TRANSLATEGEMMA:
+        tokenizer = AutoTokenizer.from_pretrained(llm_name)
+        llm = LLM(
+            model=llm_name,
+            dtype="bfloat16",
+        )
+    else:
+        tokenizer = AutoTokenizer.from_pretrained(llm_name, trust_remote_code=True,)
+        llm = LLM(
+            model=llm_name,
+            trust_remote_code=True,
+            dtype="bfloat16",
+            gpu_memory_utilization=0.6,
+        )
     logger.info("モデルのロード完了")
 
 
@@ -134,25 +115,19 @@ async def translate_raw(request: Request):
 
 
 @app.post("/translate-text")
-async def translate_text(request: Request):
-    """テキスト全体を受け取り、段落分割・チャンキング・翻訳を行って結果を返す"""
-    logger = getLogger("uvicorn.app")
-
-    plain_text = await request.body()
-    text_content = plain_text.decode('utf-8')
-
-    paragraphs = re.split(r'(?:\r?\n){2,}', text_content)
-    integrated = integrate_string(paragraphs, 500)
-    logger.info(f"段落数: {len(paragraphs)}, チャンク数: {len(integrated)}")
-
-    segments = []
-    for i, group in enumerate(integrated):
-        para = '\n\n'.join(group)
-        result = translate_with_retry(para)
-        segments.append({"original": para, "translation": result['text']})
-        logger.info(f"チャンク {i + 1}/{len(integrated)} 翻訳完了")
-
-    return {"segments": segments, "llm": llm_name}
+async def translate_text(req: TranslateTextRequest):
+    """テキストチャンクを受け取り、指定パラメーターで1回翻訳して結果を返す"""
+    sampling_params = SamplingParams(
+        temperature=req.temp,
+        top_p=req.top_p,
+        repetition_penalty=req.rep,
+        max_tokens=req.max_tokens,
+        stop=_stop_tokens,
+    )
+    _prompt = build_prompt(req.text)
+    outputs = llm.generate([_prompt], sampling_params)
+    text = outputs[0].outputs[0].text.strip()
+    return {"original": req.text, "translation": text, "llm": llm_name}
 
 
 def main():

@@ -165,44 +165,86 @@ def close_db(exception):
         db.close()
 
 
-@app.route('/send_epub/<string:task_id>', methods=['POST'])
-def build_markdown(task_id):
+def generate_epub(task_id: str, temp_dir: str, font_file: str = 'fonts/NotoSerifJP-VariableFont_wght.ttf') -> tuple:
+    """
+    task_idからePubファイルを生成する共通処理
+    
+    Args:
+        task_id: タスクID
+        temp_dir: 一時ディレクトリのパス
+        font_file: 使用するフォントファイルのパス（デフォルト: NotoSerifJP-VariableFont_wght.ttf）
+    
+    Returns:
+        (epub_path, title, author_name) のタプル
+    
+    Raises:
+        ValueError: タスクが見つからない場合
+        Exception: データベースエラーやePub生成エラー
+    """
     jsondb = get_json_db()
     db = get_db()
-    temp_dir = tempfile.mkdtemp()
     cursor = db.cursor()
-    title, author_name = cursor.execute(
-        "SELECT tq.title as title, tq.author AS author_name FROM task_queue tq  WHERE tq.task_id = ?",
+    
+    # タスクIDからタイトルと著者名を取得
+    result = cursor.execute(
+        "SELECT tq.title as title, tq.author AS author_name FROM task_queue tq WHERE tq.task_id = ?",
         (task_id, )).fetchone()
+    
+    if not result:
+        cursor.close()
+        raise ValueError("Task not found")
+    
+    title, author_name = result
     cursor.close()
-    try:
-        # テンポラリディレクトリにマークダウンファイルを出力
-        file_path = markdown.write_markdown_from_translated(
-            task_id, jsondb, output_dir=temp_dir)
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        css_file = os.path.join(script_dir, 'epub.css')
-        # pandocでePubに変換
-        image_path = download_image('https://picsum.photos/768/1024', temp_dir)
+    
+    # テンポラリディレクトリにマークダウンファイルを出力
+    file_path = markdown.write_markdown_from_translated(
+        task_id, jsondb, output_dir=temp_dir)
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    css_file = os.path.join(script_dir, 'epub.css')
+    
+    # カバー画像をダウンロード
+    image_path = download_image('https://picsum.photos/768/1024', temp_dir)
+    
+    # pandocでePubに変換
+    epub_path = os.path.join(temp_dir, f"{title}.epub")
+    cmdline = [
+        "pandoc",
+        "-f", "markdown",
+        file_path,
+        "-o", epub_path,
+        "--resource-path=.:fonts",
+        "--embed-resources=true",
+        f"--epub-embed-font={font_file}",
+        "--split-level=1",
+        "--metadata", f"title={title}",
+        "--metadata", "lang=ja-JP",
+        "--metadata", f"author={author_name}",
+        "--metadata", "page-progression-direction=rtl",
+        "--css", css_file
+    ]
+    if image_path:
+        cmdline.extend(["--epub-cover-image", image_path])
+    
+    logging.debug(f"Running command: {' '.join(cmdline)}")
+    subprocess.run(cmdline, check=True)
+    logging.info(f"ePubファイルを生成しました: {epub_path}")
+    
+    return epub_path, title, author_name
 
-        epub_path = os.path.join(temp_dir, f"{title}.epub")
-        cmdline = [
-            "pandoc", 
-            "-f", "markdown", 
-            file_path,
-            "-o", epub_path,
-            "--split-level=1",
-            "--metadata", f"title={title}",
-            "--metadata", f"author={author_name}",
-            "--metadata", "page-progression-direction=rtl",
-            "--css", css_file
-        ]
-        if image_path:
-            cmdline.extend(["--epub-cover-image", image_path])
-        logging.debug(f"Running command: {' '.join(cmdline)}")
-        subprocess.run(cmdline, check=True)
-        logging.info(f"ePubファイルを生成しました: {epub_path}")
+
+@app.route('/send_epub/<string:task_id>', methods=['POST'])
+def build_markdown(task_id):
+    temp_dir = tempfile.mkdtemp()
+    try:
+        epub_path, title, author_name = generate_epub(task_id, temp_dir)
         sender.send_email(MAIL_TO, epub_path, MAIL_FROM)
         return jsonify({"message": "ePub file created"}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        logging.error(f"Error generating ePub: {e}")
+        return jsonify({"error": str(e)}), 500
     finally:
         # テンポラリディレクトリごと削除
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -211,52 +253,12 @@ def build_markdown(task_id):
 @app.route('/download_epub/<string:task_id>', methods=['GET'])
 def download_epub(task_id):
     """ePubファイルをダウンロードするエンドポイント"""
-    jsondb = get_json_db()
-    db = get_db()
     temp_dir = tempfile.mkdtemp()
-    cursor = db.cursor()
-
-    # タスクIDからタイトルと著者名を取得
-    result = cursor.execute(
-        "SELECT tq.title as title, tq.author AS author_name FROM task_queue tq WHERE tq.task_id = ?",
-        (task_id, )).fetchone()
-
-    if not result:
-        cursor.close()
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        return jsonify({"error": "Task not found"}), 404
-
-    title, author_name = result
-    cursor.close()
-
+    
     try:
-        # テンポラリディレクトリにマークダウンファイルを出力
-        file_path = markdown.write_markdown_from_translated(
-            task_id, jsondb, output_dir=temp_dir)
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        css_file = os.path.join(script_dir, 'epub.css')
-
-        # カバー画像をダウンロード
-        image_path = download_image('https://picsum.photos/768/1024', temp_dir)
-
-        # pandocでePubに変換
+        epub_path, title, author_name = generate_epub(task_id, temp_dir)
         epub_filename = f"{title}.epub"
-        epub_path = os.path.join(temp_dir, epub_filename)
-        cmdline = [
-            "pandoc", "-f", "markdown", file_path, "-o", epub_path,
-            "--split-level=1",
-            "--metadata", f"title={title}",
-            "--metadata", f"author={author_name}",
-            "--metadata", "page-progression-direction=rtl",
-            "--css", css_file
-        ]
-        if image_path:
-            cmdline.extend(["--epub-cover-image", image_path])
-
-        logging.debug(f"Running command: {' '.join(cmdline)}")
-        subprocess.run(cmdline, check=True)
-        logging.info(f"ePubファイルを生成しました: {epub_path}")
-
+        
         # ファイルを送信後にテンポラリディレクトリを削除
         @after_this_request
         def cleanup(response):
@@ -274,6 +276,9 @@ def download_epub(task_id):
             download_name=epub_filename
         )
 
+    except ValueError as e:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        return jsonify({"error": str(e)}), 404
     except Exception as e:
         shutil.rmtree(temp_dir, ignore_errors=True)
         logging.error(f"Error generating ePub: {e}")
