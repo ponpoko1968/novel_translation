@@ -1,5 +1,48 @@
 <template>
 
+  <!-- タスク追加フォーム -->
+  <v-card class="mb-4" variant="outlined">
+    <v-card-title>タスク追加</v-card-title>
+    <v-card-text>
+      <div style="display: flex; gap: 0.5em; align-items: flex-start;">
+        <v-text-field
+          v-model="newUrl"
+          label="URL"
+          prepend-inner-icon="mdi-link"
+          clearable
+          hide-details
+          style="flex: 1;"
+        />
+        <v-btn
+          @click="fetchPageTitle"
+          :loading="titleLoading"
+          :disabled="!newUrl || titleLoading"
+          style="height: 56px;"
+        >
+          タイトル取得
+        </v-btn>
+      </div>
+      <div style="display: flex; gap: 0.5em; align-items: flex-start; margin-top: 0.75em;">
+        <v-text-field
+          v-model="newTitle"
+          label="タイトル"
+          prepend-inner-icon="mdi-format-title"
+          clearable
+          hide-details
+          style="flex: 1;"
+        />
+        <v-btn
+          @click="addTask"
+          color="primary"
+          :disabled="!newTitle"
+          style="height: 56px;"
+        >
+          タスク追加
+        </v-btn>
+      </div>
+    </v-card-text>
+  </v-card>
+
        <div style="margin-bottom: 1em;">
         <v-text-field
           v-model="searchQuery"
@@ -155,6 +198,9 @@ export default {
         500: 'mdi-alert-circle-outline',
       },
       searchQuery: '',
+      newUrl: '',
+      newTitle: '',
+      titleLoading: false,
       showToast: false,
       toastMessage: '',
       toastColor: 'success',
@@ -266,6 +312,30 @@ export default {
         this.showToastMessage('Markdownダウンロードに失敗しました: ' + err.message, 'error');
       } finally {
         this.loading = false;
+      }
+    },
+    async fetchPageTitle() {
+      if (!this.newUrl) return;
+      this.titleLoading = true;
+      try {
+        const response = await taskQueueApi.getPageTitle(this.newUrl);
+        this.newTitle = response.data.title;
+      } catch (err) {
+        this.showToastMessage('タイトル取得に失敗しました: ' + err.message, 'error');
+      } finally {
+        this.titleLoading = false;
+      }
+    },
+    async addTask() {
+      if (!this.newTitle) return;
+      try {
+        await taskQueueApi.enqueueTask(this.newUrl, this.newTitle);
+        this.showToastMessage('タスクを追加しました', 'success');
+        this.newUrl = '';
+        this.newTitle = '';
+        await this.fetchTasks();
+      } catch (err) {
+        this.showToastMessage('タスク追加に失敗しました: ' + err.message, 'error');
       }
     },
     showToastMessage(message, color = 'success') {

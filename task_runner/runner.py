@@ -12,6 +12,8 @@ import traceback
 import os
 import nltk
 from nltk.tokenize import word_tokenize
+from readability import Document
+from bs4 import BeautifulSoup
 
 nltk.download('punkt', quiet=True)
 nltk.download('punkt_tab', quiet=True)
@@ -121,10 +123,17 @@ def test_connection():
 def translate_from_url(url: str):
     logger = getLogger("runner")
     result = httpx.get(url)
-    if not result.is_redirect:
-        logger.error(f"URL is not reachable: {url}")
-        raise Exception(f"URL is not redirect: {url}")
-    text = httpx.get(url, follow_redirects=True).text
+    response = httpx.get(url, follow_redirects=True)
+    content_type = response.headers.get('content-type', '')
+
+    if 'text/html' in content_type:
+        doc = Document(response.text)
+        summary_html = doc.summary()
+        soup = BeautifulSoup(summary_html, 'html.parser')
+        text = soup.get_text(separator='\n\n')
+        logger.info(f"HTMLから本文を抽出しました: {doc.title()}")
+    else:
+        text = response.text
 
     paragraphs = re.split(r'(?:\r?\n){2,}', text)
     chunks = integrate_string(paragraphs, 500)

@@ -31,5 +31,11 @@ export default {
   },
   getResult(taskId) {
     return apiClient.get(`/result/${taskId}`);
-  }
+  },
+  getPageTitle(url) {
+    return apiClient.get('/get_title', { params: { url } });
+  },
+  enqueueTask(url, title) {
+    return apiClient.post('/enqueue', { url, title });
+  },
 };
