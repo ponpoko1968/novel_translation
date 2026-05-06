@@ -131,9 +131,11 @@ def translate_from_url(url: str):
         summary_html = doc.summary()
         soup = BeautifulSoup(summary_html, 'html.parser')
         text = soup.get_text(separator='\n\n')
-        logger.info(f"HTMLから本文を抽出しました: {doc.title()}")
+        page_title = doc.title()
+        logger.info(f"HTMLから本文を抽出しました: {page_title}")
     else:
         text = response.text
+        page_title = None
 
     paragraphs = re.split(r'(?:\r?\n){2,}', text)
     chunks = integrate_string(paragraphs, 500)
@@ -146,7 +148,7 @@ def translate_from_url(url: str):
         translation = translate_chunk_with_retry(chunk_text)
         segments.append({"original": chunk_text, "translation": translation})
         logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
-        yield (i + 1, total)
+        yield (i + 1, total, page_title)
     return segments
 
 
@@ -163,7 +165,7 @@ def translate(text: str):
         translation = translate_chunk_with_retry(chunk_text)
         segments.append({"original": chunk_text, "translation": translation})
         logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
-        yield (i + 1, total)
+        yield (i + 1, total, None)
     return segments
 
 
@@ -206,9 +208,15 @@ def check_queue(database_path: str, tinydb_path: str):
             try:
                 while True:
                     conn = sqlite3.connect(database_path)
-                    progress, total = next(g)
-                    conn.execute(
-                        'UPDATE task_queue SET status=100, progress=?, total=?, updated_at=current_timestamp WHERE task_id=?', (progress, total, task_id))
+                    progress, total, page_title = next(g)
+                    if page_title:
+                        conn.execute(
+                            'UPDATE task_queue SET status=100, progress=?, total=?, title=?, updated_at=current_timestamp WHERE task_id=?',
+                            (progress, total, page_title, task_id))
+                    else:
+                        conn.execute(
+                            'UPDATE task_queue SET status=100, progress=?, total=?, updated_at=current_timestamp WHERE task_id=?',
+                            (progress, total, task_id))
                     conn.commit()
                     conn.close()
 

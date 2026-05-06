@@ -6,24 +6,6 @@
     <v-card-text>
       <div style="display: flex; gap: 0.5em; align-items: flex-start;">
         <v-text-field
-          v-model="newUrl"
-          label="URL"
-          prepend-inner-icon="mdi-link"
-          clearable
-          hide-details
-          style="flex: 1;"
-        />
-        <v-btn
-          @click="fetchPageTitle"
-          :loading="titleLoading"
-          :disabled="!newUrl || titleLoading"
-          style="height: 56px;"
-        >
-          タイトル取得
-        </v-btn>
-      </div>
-      <div style="display: flex; gap: 0.5em; align-items: flex-start; margin-top: 0.75em;">
-        <v-text-field
           v-model="newTitle"
           label="タイトル"
           prepend-inner-icon="mdi-format-title"
@@ -200,7 +182,6 @@ export default {
       searchQuery: '',
       newUrl: '',
       newTitle: '',
-      titleLoading: false,
       showToast: false,
       toastMessage: '',
       toastColor: 'success',
@@ -312,18 +293,6 @@ export default {
         this.showToastMessage('Markdownダウンロードに失敗しました: ' + err.message, 'error');
       } finally {
         this.loading = false;
-      }
-    },
-    async fetchPageTitle() {
-      if (!this.newUrl) return;
-      this.titleLoading = true;
-      try {
-        const response = await taskQueueApi.getPageTitle(this.newUrl);
-        this.newTitle = response.data.title;
-      } catch (err) {
-        this.showToastMessage('タイトル取得に失敗しました: ' + err.message, 'error');
-      } finally {
-        this.titleLoading = false;
       }
     },
     async addTask() {

@@ -17,7 +17,6 @@ import json
 import requests
 from urllib.parse import urlparse
 import httpx
-from bs4 import BeautifulSoup
 
 # ログメッセージに含める情報を指定します
 log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -557,23 +556,6 @@ def download_image(image_url: str, temp_dir: str) -> Optional[str]:
     except Exception as e:
         logging.error(f"画像の保存中にエラーが発生しました: {e}")
         return None
-
-
-@app.route('/get_title', methods=['GET'])
-def get_page_title():
-    """URLからページタイトルを取得するエンドポイント"""
-    url = request.args.get('url')
-    if not url:
-        return jsonify({"error": "url is required"}), 400
-    try:
-        response = httpx.get(url, follow_redirects=True, timeout=30.0)
-        soup = BeautifulSoup(response.text, 'html.parser')
-        title_tag = soup.find('title')
-        title = title_tag.get_text(strip=True) if title_tag else ''
-        return jsonify({"title": title}), 200
-    except Exception as e:
-        logging.error(f"タイトル取得エラー: {e}")
-        return jsonify({"error": "Failed to fetch page title"}), 500
 
 
 if __name__ == '__main__':
