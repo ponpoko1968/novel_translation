@@ -6,8 +6,8 @@
     <v-card-text>
       <div style="display: flex; gap: 0.5em; align-items: flex-start;">
         <v-text-field
-          v-model="newTitle"
-          label="タイトル"
+          v-model="newUrl"
+          label="URL"
           prepend-inner-icon="mdi-format-title"
           clearable
           hide-details
@@ -16,7 +16,7 @@
         <v-btn
           @click="addTask"
           color="primary"
-          :disabled="!newTitle"
+          :disabled="!newUrl"
           style="height: 56px;"
         >
           タスク追加
@@ -64,32 +64,42 @@
       <v-card class="mb-4" v-for="task in filteredTasks" :key="task.id" outlined>
         <v-card-title style="display: flex; align-items: center;">
           <v-checkbox v-model="selectedTaskIds" :value="task.task_id" style="margin-right: 1em;" />
-         <div v-if="task.status === 200" >
-          <router-link :to="{ name: 'ReadResult', params: { taskId: task.task_id } }">
-           {{ task.title }}
-         </router-link>
+          <div v-if="task.status === 200" >
+            <router-link :to="{ name: 'ReadResult', params: { taskId: task.task_id } }">
+              <div v-if="task.title == null" >
+                {{ task.url }}
+              </div>
+              <div v-else>
+                {{ task.title }}
+              </div>
+            </router-link>
+          </div>
+          <div v-else>
+           <div v-if="task.title == null" >
+             {{ task.url }}
+           </div>
+           <div v-else>
+             {{ task.title }}
+           </div>
          </div>
-         <div v-else>
-           {{ task.title }}
+         <div v-if="task.url">
+           <a :href="task.url" target="_blank" rel="noopener noreferrer">
+             <v-icon>mdi-book-open-variant</v-icon>
+           </a>
          </div>
-         <div v-if="task.url">  
-        <a :href="task.url" target="_blank" rel="noopener noreferrer">
-          <v-icon>mdi-book-open-variant</v-icon>
-        </a>
-        </div>
         </v-card-title>
         <v-card-subtitle :style="{ fontSize: '20px' }">
           {{ task.author }}
         </v-card-subtitle>
-          <div v-if="task.synopsis">
-           <p :style="{ fontSize: '20px' }">{{ task.synopsis }}</p>  
-           </div>
-          <div v-if="task.synopsis">
-           <p :style="{ fontSize: '20px' }">{{ task.url }}</p>  
-           </div>
-        
+        <div v-if="task.synopsis">
+          <p :style="{ fontSize: '20px' }">{{ task.synopsis }}</p>
+        </div>
+        <div v-if="task.synopsis">
+          <p :style="{ fontSize: '20px' }">{{ task.url }}</p>
+        </div>
+
         <v-chip  :color="statusColors[task.status]" :prepend-icon="statusIcons[task.status]"
-           size="large" density="comfortable">{{ statusLabels[task.status] }}
+                 size="large" density="comfortable">{{ statusLabels[task.status] }}
         </v-chip>
 
         <v-card-text>
@@ -99,14 +109,14 @@
               height="20"
               color="primary"
               striped
-            >
+              >
               <template v-slot:default>
                 {{ Math.round((task.progress / task.total) * 100) }}%
               </template>
             </v-progress-linear>
           </div>
-                   <div> {{ task.translated_synopsis }}</div>
-         <div v-if="task.status === 100">({{ task.total }})</div>
+          <div> {{ task.translated_synopsis }}</div>
+          <div v-if="task.status === 100">({{ task.total }})</div>
           <div v-if="task.updated_at" style="color: #666; font-size: 0.9em; margin-top: 0.5em;">
             更新日時: {{ formatDate(task.updated_at) }}
           </div>
@@ -125,7 +135,7 @@
         </v-card-text>
       </v-card>
     </div>
-    
+
     <!-- Toast メッセージ -->
     <v-snackbar
       v-model="showToast"
@@ -181,7 +191,6 @@ export default {
       },
       searchQuery: '',
       newUrl: '',
-      newTitle: '',
       showToast: false,
       toastMessage: '',
       toastColor: 'success',
@@ -190,20 +199,20 @@ export default {
   computed: {
     filteredTasks() {
       let filtered = this.tasks;
-      
+
       // ステータスフィルタ
       if (this.selectedStatus.length) {
         filtered = filtered.filter(task => this.selectedStatus.includes(task.status));
       }
-      
+
       // タイトル検索フィルタ
       if (this.searchQuery && this.searchQuery.trim()) {
         const query = this.searchQuery.toLowerCase();
-        filtered = filtered.filter(task => 
+        filtered = filtered.filter(task =>
           task.title && task.title.toLowerCase().includes(query)
         );
       }
-      
+
       return filtered;
     },
     selectedTaskIds: {
@@ -296,12 +305,12 @@ export default {
       }
     },
     async addTask() {
-      if (!this.newTitle) return;
+      console.log('newUrl:'+ this.newUrl);
+      if (!this.newUrl) return;
       try {
-        await taskQueueApi.enqueueTask(this.newUrl, this.newTitle);
+        await taskQueueApi.enqueueTask(this.newUrl, '');
         this.showToastMessage('タスクを追加しました', 'success');
         this.newUrl = '';
-        this.newTitle = '';
         await this.fetchTasks();
       } catch (err) {
         this.showToastMessage('タスク追加に失敗しました: ' + err.message, 'error');
@@ -314,10 +323,10 @@ export default {
     },
     formatDate(dateString) {
       if (!dateString) return '';
-      
+
       // UTC時刻として解釈し、ローカルタイムゾーンに変換
       const date = new Date(dateString + (dateString.endsWith('Z') ? '' : 'Z'));
-      
+
       return date.toLocaleString('ja-JP', {
         year: 'numeric',
         month: '2-digit',
