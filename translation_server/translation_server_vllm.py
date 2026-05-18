@@ -55,7 +55,7 @@ def translate_with_retry(src_text: str, max_tokens: int = 4096) -> Dict[str, Any
     global llm
     logger = getLogger("uvicorn.app")
     _prompt = build_prompt(src_text)
-    logging.debug(f"_prompt={_prompt}")
+    logger.debug(f"_prompt={_prompt}")
     last = {"text": "", "metrics": {}}
 
     for i, s in enumerate(STAGES, start=1):

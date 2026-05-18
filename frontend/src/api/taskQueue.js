@@ -31,5 +31,8 @@ export default {
   },
   getResult(taskId) {
     return apiClient.get(`/result/${taskId}`);
-  }
+  },
+  enqueueTask(url, title) {
+    return apiClient.post('/enqueue', { url, title });
+  },
 };

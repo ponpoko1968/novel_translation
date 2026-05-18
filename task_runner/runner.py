@@ -12,6 +12,8 @@ import traceback
 import os
 import nltk
 from nltk.tokenize import word_tokenize
+from readability import Document
+from bs4 import BeautifulSoup
 
 nltk.download('punkt', quiet=True)
 nltk.download('punkt_tab', quiet=True)
@@ -120,16 +122,28 @@ def test_connection():
 
 def translate_from_url(url: str):
     logger = getLogger("runner")
+    logger.debug(f"url={url}")
     result = httpx.get(url)
-    if not result.is_redirect:
-        logger.error(f"URL is not reachable: {url}")
-        raise Exception(f"URL is not redirect: {url}")
-    text = httpx.get(url, follow_redirects=True).text
+    response = httpx.get(url, follow_redirects=True)
+    content_type = response.headers.get('content-type', '')
+
+    if 'text/html' in content_type:
+        doc = Document(response.text)
+        summary_html = doc.summary()
+        soup = BeautifulSoup(summary_html, 'html.parser')
+        text = soup.get_text(separator='\n\n')
+        page_title = doc.title()
+        logger.info(f"HTMLから本文を抽出しました: {page_title}")
+    else:
+        text = response.text
+        page_title = None
 
     paragraphs = re.split(r'(?:\r?\n){2,}', text)
     chunks = integrate_string(paragraphs, 500)
     total = len(chunks)
     logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
+
+    yield (0, total, page_title)
 
     segments = []
     for i, group in enumerate(chunks):
@@ -137,7 +151,7 @@ def translate_from_url(url: str):
         translation = translate_chunk_with_retry(chunk_text)
         segments.append({"original": chunk_text, "translation": translation})
         logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
-        yield (i + 1, total)
+        yield (i + 1, total, page_title)
     return segments
 
 
@@ -154,7 +168,7 @@ def translate(text: str):
         translation = translate_chunk_with_retry(chunk_text)
         segments.append({"original": chunk_text, "translation": translation})
         logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
-        yield (i + 1, total)
+        yield (i + 1, total, None)
     return segments
 
 
@@ -170,7 +184,6 @@ def check_queue(database_path: str, tinydb_path: str):
     conn.close()
     conn = None
     if row is None:
-        logger.debug("No tasks in the queue.")
         return
     else:
         task_id = row[0] if row is not None else None
@@ -197,9 +210,15 @@ def check_queue(database_path: str, tinydb_path: str):
             try:
                 while True:
                     conn = sqlite3.connect(database_path)
-                    progress, total = next(g)
-                    conn.execute(
-                        'UPDATE task_queue SET status=100, progress=?, total=?, updated_at=current_timestamp WHERE task_id=?', (progress, total, task_id))
+                    progress, total, page_title = next(g)
+                    if page_title:
+                        conn.execute(
+                            'UPDATE task_queue SET status=100, progress=?, total=?, title=?, updated_at=current_timestamp WHERE task_id=?',
+                            (progress, total, page_title, task_id))
+                    else:
+                        conn.execute(
+                            'UPDATE task_queue SET status=100, progress=?, total=?, updated_at=current_timestamp WHERE task_id=?',
+                            (progress, total, task_id))
                     conn.commit()
                     conn.close()
 
