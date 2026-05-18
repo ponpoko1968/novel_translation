@@ -122,6 +122,7 @@ def test_connection():
 
 def translate_from_url(url: str):
     logger = getLogger("runner")
+    logger.debug(f"url={url}")
     result = httpx.get(url)
     response = httpx.get(url, follow_redirects=True)
     content_type = response.headers.get('content-type', '')
@@ -141,6 +142,8 @@ def translate_from_url(url: str):
     chunks = integrate_string(paragraphs, 500)
     total = len(chunks)
     logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
+
+    yield (0, total, page_title)
 
     segments = []
     for i, group in enumerate(chunks):
@@ -181,7 +184,6 @@ def check_queue(database_path: str, tinydb_path: str):
     conn.close()
     conn = None
     if row is None:
-        logger.debug("No tasks in the queue.")
         return
     else:
         task_id = row[0] if row is not None else None
