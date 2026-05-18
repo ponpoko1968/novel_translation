@@ -17,6 +17,7 @@ import json
 import requests
 from urllib.parse import urlparse
 import httpx
+import zipfile
 
 # ログメッセージに含める情報を指定します
 log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -229,7 +230,9 @@ def generate_epub(task_id: str, temp_dir: str, font_file: str = 'fonts/NotoSerif
     logging.debug(f"Running command: {' '.join(cmdline)}")
     subprocess.run(cmdline, check=True)
     logging.info(f"ePubファイルを生成しました: {epub_path}")
-    
+
+    patch_epub_writing_mode(epub_path)
+
     return epub_path, title, author_name
 
 
@@ -522,6 +525,41 @@ def translate_text():
     except Exception as e:
         logging.error(f"Translation error: {e}")
         return jsonify({"error": "Failed to translate text"}), 500
+
+
+def patch_epub_writing_mode(epub_path: str) -> None:
+    """EPUBのEPUB/content.opfにprimary-writing-modeメタタグを挿入する"""
+    temp_epub_path = epub_path + '.tmp'
+    opf_target = 'EPUB/content.opf'
+    patched = False
+
+    with zipfile.ZipFile(epub_path, 'r') as zin:
+        names = zin.namelist()
+        with zipfile.ZipFile(temp_epub_path, 'w') as zout:
+            # mimetypeはEPUB仕様で最初かつ非圧縮で書き込む
+            if 'mimetype' in names:
+                zout.writestr(
+                    zin.getinfo('mimetype'),
+                    zin.read('mimetype'),
+                    compress_type=zipfile.ZIP_STORED
+                )
+            for item in zin.infolist():
+                if item.filename == 'mimetype':
+                    continue
+                data = zin.read(item.filename)
+                if item.filename == opf_target:
+                    content = data.decode('utf-8')
+                    meta_tag = '<meta name="primary-writing-mode" content="horizontal-rl"/>'
+                    content = content.replace('</metadata>', f'    {meta_tag}\n  </metadata>', 1)
+                    data = content.encode('utf-8')
+                    patched = True
+                    logging.info(f"content.opfにprimary-writing-modeを挿入しました")
+                zout.writestr(item, data)
+
+    if not patched:
+        logging.warning(f"{opf_target} が見つからなかったためパッチをスキップしました")
+
+    os.replace(temp_epub_path, epub_path)
 
 
 def download_image(image_url: str, temp_dir: str) -> Optional[str]:
