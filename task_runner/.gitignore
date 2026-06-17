@@ -163,3 +163,4 @@ cython_debug/
 workdata
 venv-task-runner
 database.json
+.sender
