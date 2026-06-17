@@ -57,6 +57,44 @@ services:
     networks:
       - app_network
 
+  gemma4-26b:
+    image: vllm/vllm-openai:v0.23.0
+    ipc: host
+    network_mode: host
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    env_file:
+      - .env
+    environment:
+      - VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
+      - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN}
+    command:
+      - --model
+      - nvidia/Gemma-4-26B-A4B-NVFP4
+      - --served-model-name
+      - gemma4-26b-a4b-nvfp4
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8099"
+      - --max-model-len
+      - "65536"
+      - --max-num-batched-tokens
+      - "8192"
+      - --max-num-seqs
+      - "1"
+      - --gpu-memory-utilization
+      - "0.90"
+      - --trust-remote-code
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    profiles: ["gemma4-26b"]
+
   api:
     build:
       context: ./api
@@ -98,9 +136,13 @@ services:
       - JSON_DATABASE_PATH=/app/data/database.json
       - EXTERNAL_HOST=${TRANSLATE_SERVER_HOST:-localhost:8000}
       - TZ=Asia/Tokyo
+      - MAIL=${MAIL}
+      - FROM=${FROM:-sender@example.com}
     volumes:
       - ./data:/app/data
       - ./nltk_data:/root/nltk_data
+      - ./api/.sender:/root/.sender:ro
+      - ./api/fonts:/app/fonts:ro
     network_mode: host
 
 networks:

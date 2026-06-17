@@ -104,3 +104,4 @@ workspace.sql
 .sender/client_secret.json
 .sender/token.pickle
 
+.sender
