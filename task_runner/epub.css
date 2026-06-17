@@ -1,0 +1,21 @@
+@font-face {
+font-family: "MyMincho";
+font-style: normal;
+font-weight: normal;
+src: url("../fonts/NotoSerifJP-VariableFont_wght.ttf");
+}
+
+html {
+    -webkit-writing-mode: vertical-rl;
+    -epub-writing-mode: vertical-rl;
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    -webkit-text-orientation: upright;
+}
+
+pre, code {
+    background-color: #f5f5f5;
+}
+body {
+    font-family: serif;
+}

@@ -21,6 +21,10 @@ nltk.download('punkt_tab', quiet=True)
 # 環境変数から翻訳サーバーのホストを取得
 TRANSLATE_SERVER_HOST = os.getenv('EXTERNAL_HOST', 'localhost:8000')
 
+# 翻訳完了後のメール送信先
+MAIL_TO = os.getenv('MAIL', None)
+MAIL_FROM = os.getenv('FROM', 'sender@example.com')
+
 # --- 生成 + 段階リトライのステージ設定 ---
 STAGES = [
     dict(temp=0.5, top_p=0.9, rep=1.05, rep_ctx=128),
@@ -235,6 +239,13 @@ def check_queue(database_path: str, tinydb_path: str):
                     'UPDATE task_queue SET status=200, updated_at=current_timestamp WHERE task_id=?', (task_id,))
                 conn.commit()
                 conn.close()
+
+                if MAIL_TO:
+                    try:
+                        from epub_builder import generate_and_send_epub
+                        generate_and_send_epub(task_id, database_path, tinydb_path, MAIL_TO, MAIL_FROM)
+                    except Exception as epub_err:
+                        logger.error(f"ePub生成・メール送信エラー: {epub_err}")
 
         except Exception as e:
             logger.error(f"Error processing task {row[2]}: {e}")
