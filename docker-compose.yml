@@ -18,7 +18,7 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    profiles: ["vllm"]
+    profiles: ["translation_server"]
     networks:
       - app_network
 
@@ -53,18 +53,18 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    profiles: ["gemma4"]
+    profiles: ["translate-gemma"]
     networks:
       - app_network
 
   gemma4-26b:
     image: vllm/vllm-openai:v0.23.0
-    ipc: host
-    network_mode: host
     volumes:
       - ~/.cache/huggingface:/root/.cache/huggingface
     env_file:
       - .env
+    ports:
+      - "8099:8099"
     environment:
       - VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
       - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN}
@@ -86,6 +86,8 @@ services:
       - --gpu-memory-utilization
       - "0.90"
       - --trust-remote-code
+    networks:
+      - app_network
     deploy:
       resources:
         reservations:
@@ -94,6 +96,7 @@ services:
               count: all
               capabilities: [gpu]
     profiles: ["gemma4-26b"]
+
 
   api:
     build:
@@ -134,14 +137,15 @@ services:
     environment:
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
-      - EXTERNAL_HOST=${TRANSLATE_SERVER_HOST:-localhost:8000}
+      - TRANSLATE_SERVER_HOST=${TRANSLATE_SERVER_HOST:-localhost:8000}
+      - COMPOSE_PROFILES=${COMPOSE_PROFILES:-translation_server}
       - TZ=Asia/Tokyo
       - MAIL=${MAIL}
       - FROM=${FROM:-sender@example.com}
     volumes:
       - ./data:/app/data
       - ./nltk_data:/root/nltk_data
-      - ./api/.sender:/root/.sender:ro
+      - ./api/.sender:/root/.sender
       - ./api/fonts:/app/fonts:ro
     network_mode: host
 

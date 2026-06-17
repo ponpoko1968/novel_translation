@@ -19,7 +19,13 @@ nltk.download('punkt', quiet=True)
 nltk.download('punkt_tab', quiet=True)
 
 # 環境変数から翻訳サーバーのホストを取得
-TRANSLATE_SERVER_HOST = os.getenv('EXTERNAL_HOST', 'localhost:8000')
+TRANSLATE_SERVER_HOST = os.getenv('TRANSLATE_SERVER_HOST', 'localhost:8000')
+TRANSLATE_PROTOCOL = os.getenv('COMPOSE_PROFILES','translation_server')  # 'openai' or 'translation_server'
+
+if TRANSLATE_PROTOCOL == 'gemma4-26b':
+    MAX_TOKENS = 16384
+else:
+    MAX_TOKENS = 500 # チャンクの最大トークン数（モデルのコンテキストサイズに合わせて調整）
 
 # 翻訳完了後のメール送信先
 MAIL_TO = os.getenv('MAIL', None)
@@ -88,22 +94,64 @@ def translate_chunk_with_retry(chunk_text: str) -> str:
     logger = getLogger("runner")
     last_translation = ""
     for i, stage in enumerate(STAGES, start=1):
-        response = httpx.post(
-            f'http://{TRANSLATE_SERVER_HOST}/translate-text',
-            json={
-                "text": chunk_text,
-                "temp": stage["temp"],
-                "top_p": stage["top_p"],
-                "rep": stage["rep"],
-                "rep_ctx": stage["rep_ctx"],
-            },
-            timeout=1200.0,
-        )
-        last_translation = response.json()["translation"]
-        bad, metrics = detect_repetition(last_translation)
-        if not bad:
-            return last_translation
-        logger.info(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+        if TRANSLATE_PROTOCOL == 'gemma4-26b':
+            '''curl https://api.openai.com/v1/chat/completions \
+                    -H "Content-Type: application/json" \
+                    -H "Authorization: Bearer $OPENAI_API_KEY" \
+                    -d '{
+                        "model": "VAR_chat_model_id",
+                        "messages": [
+                        {
+                            "role": "developer",
+                            "content": "You are a helpful assistant."
+                        },
+                        {
+                            "role": "user",
+                            "content": "Hello!"
+                        }
+                        ]
+                    }' '''
+            response = httpx.post(
+                f'http://{TRANSLATE_SERVER_HOST}/v1/chat/completions',
+                headers={"Content-Type": "application/json",
+                         #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
+                         },
+                json={
+                    "model": "gemma4-26b-a4b-nvfp4",
+                    "messages": [
+                        {"role": "system", "content": "You are a helpful assistant that translates English to Japanese."},
+                        {"role": "user", "content": chunk_text}
+                    ],
+                    "temperature": stage["temp"],
+                    "top_p": stage["top_p"],
+                    "frequency_penalty": stage["rep"],
+                    "presence_penalty": stage["rep"],
+                },
+                timeout=1200.0,
+            )
+            logger.info(f"Stage {i} response: {response.json()}")
+            last_translation = response.json()["choices"][0]["message"]["content"]
+            bad, metrics = detect_repetition(last_translation)
+            if not bad:
+                return last_translation
+            logger.info(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+        else:   
+            response = httpx.post(
+                f'http://{TRANSLATE_SERVER_HOST}/translate-text',
+                json={
+                    "text": chunk_text,
+                    "temp": stage["temp"],
+                    "top_p": stage["top_p"],
+                    "rep": stage["rep"],
+                    "rep_ctx": stage["rep_ctx"],
+                },
+                timeout=1200.0,
+            )
+            last_translation = response.json()["translation"]
+            bad, metrics = detect_repetition(last_translation)
+            if not bad:
+                return last_translation
+            logger.info(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
     return last_translation  # 全段階NGでも最後の結果を返す
 
 
@@ -143,7 +191,7 @@ def translate_from_url(url: str):
         page_title = None
 
     paragraphs = re.split(r'(?:\r?\n){2,}', text)
-    chunks = integrate_string(paragraphs, 500)
+    chunks = integrate_string(paragraphs, MAX_TOKENS)
     total = len(chunks)
     logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
 
@@ -162,7 +210,7 @@ def translate_from_url(url: str):
 def translate(text: str):
     logger = getLogger("runner")
     paragraphs = re.split(r'(?:\r?\n){2,}', text)
-    chunks = integrate_string(paragraphs, 500)
+    chunks = integrate_string(paragraphs, MAX_TOKENS) 
     total = len(chunks)
     logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
 
