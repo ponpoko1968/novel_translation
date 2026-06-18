@@ -111,6 +111,15 @@ def translate_chunk_with_retry(chunk_text: str) -> str:
                         }
                         ]
                     }' '''
+            tokens_count = httpx.post(
+                f'http://{TRANSLATE_SERVER_HOST}/v1/responses/input_tokens',
+                headers={"Content-Type": "application/json"},
+                json={
+                    "model": "gemma4-26b-a4b-nvfp4",
+                    "input": f"あなたは優秀な英日翻訳者・編集者です。\n以下の英文小説を日本語に翻訳してください。\n---\n{chunk_text}",
+                },
+            )
+            logger.info(f"Stage {i} tokens_count: {tokens_count.json()}")
             response = httpx.post(
                 f'http://{TRANSLATE_SERVER_HOST}/v1/chat/completions',
                 headers={"Content-Type": "application/json",
@@ -119,17 +128,16 @@ def translate_chunk_with_retry(chunk_text: str) -> str:
                 json={
                     "model": "gemma4-26b-a4b-nvfp4",
                     "messages": [
-                        {"role": "system", "content": "You are a helpful assistant that translates English to Japanese."},
-                        {"role": "user", "content": chunk_text}
+                        {"role": "user", "content": f"あなたは優秀な英日翻訳者・編集者です。\n以下の英文小説を日本語に翻訳してください。\n---\n{chunk_text}"}
                     ],
-                    "temperature": stage["temp"],
-                    "top_p": stage["top_p"],
-                    "frequency_penalty": stage["rep"],
-                    "presence_penalty": stage["rep"],
+                  "temperature": stage["temp"],
+                  "top_p": stage["top_p"],
+                  "frequency_penalty": stage["rep"],
+                  "presence_penalty": stage["rep"],
+                  "max_completion_tokens": 32768,
                 },
                 timeout=1200.0,
             )
-            logger.info(f"Stage {i} response: {response.json()}")
             last_translation = response.json()["choices"][0]["message"]["content"]
             bad, metrics = detect_repetition(last_translation)
             if not bad:
