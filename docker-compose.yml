@@ -69,6 +69,7 @@ services:
       - VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
       - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN}
       - TZ=${TZ:-Asia/Tokyo}
+      - VLLM_ENABLE_RESPONSES_API_STORE=1
     command:
       - --model
       - nvidia/Gemma-4-26B-A4B-NVFP4
