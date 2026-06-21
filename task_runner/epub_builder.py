@@ -110,9 +110,9 @@ def generate_and_send_epub(
             "--embed-resources=true",
             f"--epub-embed-font={font_file}",
             "--split-level=1",
-            "--metadata", f"title={title}",
+            "--metadata", f"title=\"{title}\"",
             "--metadata", "lang=ja-JP",
-            "--metadata", f"author={author_name}",
+            "--metadata", f"author=\"{author_name}\"",
             "--metadata", "page-progression-direction=rtl",
             "--css", css_file,
         ]
