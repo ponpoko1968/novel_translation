@@ -80,7 +80,7 @@ services:
       - --port
       - "8099"
       - --max-model-len
-      - "65536"
+      - "131072"
       - --max-num-batched-tokens
       - "8192"
       - --max-num-seqs
@@ -98,6 +98,50 @@ services:
               count: all
               capabilities: [gpu]
     profiles: ["gemma4-26b"]
+
+  plamo-translate:
+    image: vllm/vllm-openai:latest-cu130
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    env_file:
+      - .env
+    ports:
+      - "8099:8099"
+    environment:
+      - VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
+      - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN}
+      - TZ=${TZ:-Asia/Tokyo}
+      - VLLM_ENABLE_RESPONSES_API_STORE=1
+    command:
+      - --model
+      - pfnet/plamo-2-translate
+      - --served-model-name
+      - plamo-2-translate
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8099"
+      - --max-model-len
+      - "8192"
+#      - --max-num-batched-tokens
+#      - "8192"
+      - --max-num-seqs
+      - "32"
+      - --dtype
+      - "bfloat16"
+      - --gpu-memory-utilization
+      - "0.90"
+      - --trust-remote-code
+    networks:
+      - app_network
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    profiles: ["plamo-translate"]
 
 
   api:
