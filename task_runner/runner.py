@@ -23,7 +23,7 @@ TRANSLATE_SERVER_HOST = os.getenv('TRANSLATE_SERVER_HOST', 'localhost:8000')
 TRANSLATE_PROTOCOL = os.getenv('COMPOSE_PROFILES','translation_server')  # 'openai' or 'translation_server'
 
 if TRANSLATE_PROTOCOL == 'gemma4-26b':
-    MAX_TOKENS = 16384
+    MAX_TOKENS = 8192 # Gemma 4 26Bのコンテキストサイズに合わせる
 else:
     MAX_TOKENS = 500 # チャンクの最大トークン数（モデルのコンテキストサイズに合わせて調整）
 
@@ -89,60 +89,53 @@ def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]
     return integrated
 
 
-def translate_chunk_with_retry(chunk_text: str) -> str:
+def translate_chunk_with_retry(database_path: str, chunk_text: str) -> str:
     """1チャンクをリトライしながら翻訳する"""
     logger = getLogger("runner")
     last_translation = ""
     for i, stage in enumerate(STAGES, start=1):
         if TRANSLATE_PROTOCOL == 'gemma4-26b':
-            '''curl https://api.openai.com/v1/chat/completions \
-                    -H "Content-Type: application/json" \
-                    -H "Authorization: Bearer $OPENAI_API_KEY" \
-                    -d '{
-                        "model": "VAR_chat_model_id",
-                        "messages": [
-                        {
-                            "role": "developer",
-                            "content": "You are a helpful assistant."
-                        },
-                        {
-                            "role": "user",
-                            "content": "Hello!"
-                        }
-                        ]
-                    }' '''
-            tokens_count = httpx.post(
-                f'http://{TRANSLATE_SERVER_HOST}/v1/responses/input_tokens',
-                headers={"Content-Type": "application/json"},
-                json={
-                    "model": "gemma4-26b-a4b-nvfp4",
-                    "input": f"あなたは優秀な英日翻訳者・編集者です。\n以下の英文小説を日本語に翻訳してください。\n---\n{chunk_text}",
-                },
-            )
-            logger.info(f"Stage {i} tokens_count: {tokens_count.json()}")
             response = httpx.post(
-                f'http://{TRANSLATE_SERVER_HOST}/v1/chat/completions',
+                f'http://{TRANSLATE_SERVER_HOST}/v1/responses',
                 headers={"Content-Type": "application/json",
                          #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
                          },
                 json={
                     "model": "gemma4-26b-a4b-nvfp4",
-                    "messages": [
-                        {"role": "user", "content": f"あなたは優秀な英日翻訳者・編集者です。\n以下の英文小説を日本語に翻訳してください。\n---\n{chunk_text}"}
-                    ],
-                  "temperature": stage["temp"],
-                  "top_p": stage["top_p"],
-                  "frequency_penalty": stage["rep"],
-                  "presence_penalty": stage["rep"],
-                  "max_completion_tokens": 32768,
+                    "input": f"あなたは優秀な英日翻訳者・編集者です。\n以下の英文小説を日本語に翻訳してください。\n---\n{chunk_text}",
+                    "background": True,
+                    "temperature": stage["temp"],
+                    #"top_p": stage["top_p"],
+                    #"frequency_penalty": stage["rep"],
+                    #"presence_penalty": stage["rep"],
+                    "max_completion_tokens": 32768,
                 },
                 timeout=1200.0,
             )
-            last_translation = response.json()["choices"][0]["message"]["content"]
+            while True:
+                sleep(5) # ポーリング間隔
+                update_queue(database_path)  # キューのURL更新をチェック
+                result_response = httpx.get(
+                    f'http://{TRANSLATE_SERVER_HOST}/v1/responses/{response.json()["id"]}',
+                    headers={"Content-Type": "application/json",
+                             #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
+                             },
+                    timeout=1200.0,
+                )
+                if result_response.status_code != 200:
+                    logger.error(f"翻訳サーバーエラー: {result_response.status_code} {result_response.text}")
+                    break
+                if result_response.is_error:
+                    logger.error(f"翻訳サーバーエラー: {result_response.status_code} {result_response.text}")
+                    break
+                logger.debug(f"Checking response: {json.dumps(result_response.json().get("status"), ensure_ascii=False, indent=2)}")
+                if result_response.json().get("status") == "completed":
+                    break
+            last_translation = result_response.json()["output"][0]["content"][0]["text"]
             bad, metrics = detect_repetition(last_translation)
             if not bad:
                 return last_translation
-            logger.info(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+            logger.warning(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
         else:   
             response = httpx.post(
                 f'http://{TRANSLATE_SERVER_HOST}/translate-text',
@@ -180,7 +173,7 @@ def test_connection():
         return False
 
 
-def translate_from_url(url: str):
+def translate_from_url(database_path: str, url: str):
     logger = getLogger("runner")
     logger.debug(f"url={url}")
     result = httpx.get(url)
@@ -208,14 +201,14 @@ def translate_from_url(url: str):
     segments = []
     for i, group in enumerate(chunks):
         chunk_text = '\n\n'.join(group)
-        translation = translate_chunk_with_retry(chunk_text)
+        translation = translate_chunk_with_retry(database_path, chunk_text)
         segments.append({"original": chunk_text, "translation": translation})
         logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
         yield (i + 1, total, page_title)
     return segments
 
 
-def translate(text: str):
+def translate(database_path: str, text: str):
     logger = getLogger("runner")
     paragraphs = re.split(r'(?:\r?\n){2,}', text)
     chunks = integrate_string(paragraphs, MAX_TOKENS) 
@@ -225,19 +218,57 @@ def translate(text: str):
     segments = []
     for i, group in enumerate(chunks):
         chunk_text = '\n\n'.join(group)
-        translation = translate_chunk_with_retry(chunk_text)
+        translation = translate_chunk_with_retry(database_path, chunk_text)
         segments.append({"original": chunk_text, "translation": translation})
         logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
         yield (i + 1, total, None)
     return segments
 
+def retrieve_from_url(url: str) -> tuple[str|None, str|None]:
+    """指定されたURLからテキストを取得する"""
+    logger = getLogger("runner")
+    response = httpx.get(url, follow_redirects=True)
+    content_type = response.headers.get('content-type', '')
+
+    if 'text/html' in content_type:
+        doc = Document(response.text)
+        summary_html = doc.summary()
+        soup = BeautifulSoup(summary_html, 'html.parser')
+        text = soup.get_text(separator='\n\n')
+        page_title = doc.title()
+        logger.info(f"HTMLから本文を抽出しました: {page_title}")
+    else:
+        text = response.text
+        page_title = None
+
+    return (page_title, text)
+
+def update_queue(database_path: str):
+    """URLから内容を取得してキューを更新する"""
+    conn = sqlite3.connect(database_path)
+    cursor = conn.cursor()
+    cursor.execute('SELECT task_id, url FROM task_queue WHERE status=0 AND content IS NULL AND url IS NOT NULL AND scrape_method = 0 ORDER BY task_order ASC')
+    row = cursor.fetchone()
+    task_id = row[0] if row is not None else None
+    url = row[1] if row is not None else None
+    cursor.close()
+    conn.close()
+    if task_id is not None and url is not None:
+        page_title, content = retrieve_from_url(url)
+        conn = sqlite3.connect(database_path)
+        conn.execute(
+            'UPDATE task_queue SET content=?, title=?, updated_at=current_timestamp WHERE task_id=?', (content, page_title, task_id))
+        conn.commit()
+        conn.close()
+        logger = getLogger("runner")
+        logger.info(f"Task {task_id} content updated from URL: {url}")
 
 def check_queue(database_path: str, tinydb_path: str):
     logger = getLogger("runner")
     conn = sqlite3.connect(database_path)
     cursor = conn.cursor()
     cursor.execute(
-        'SELECT task_id,url,nickname,title, content, scrape_method FROM task_queue WHERE status=0 order by task_order asc')
+        'SELECT task_id,url,nickname,title, content, scrape_method FROM task_queue WHERE status=0 AND content IS NOT NULL order by task_order asc')
     row = cursor.fetchone()
 
     cursor.close()
@@ -261,12 +292,9 @@ def check_queue(database_path: str, tinydb_path: str):
         conn = None
 
         try:
-            if scrape_method == 0:
-                g = translate_from_url(url)
-            elif scrape_method == 1:
-                g = translate(content)
-            else:
-                raise Exception(f"Unknown scrape_method: {scrape_method}")
+            if content is not None:
+                g = translate(database_path, content)
+
             try:
                 while True:
                     conn = sqlite3.connect(database_path)
@@ -324,8 +352,8 @@ def main_loop(database_path: str, tinydb_path: str):
     try:
         while True:
             sleep(1)
+            update_queue(database_path)  # キューのURL更新をチェック
             check_queue(database_path, tinydb_path)
-            pass
     except KeyboardInterrupt:
         logger.info('exit by KeyboardInterrupt')
         return 0
@@ -346,7 +374,7 @@ def parse_args():
 
 def main():
     logger = getLogger("runner")
-    logger.setLevel(logging.INFO)
+    logger.setLevel(logging.DEBUG)
     # ハンドラーの追加
     handler = logging.StreamHandler()
     formatter = logging.Formatter(
