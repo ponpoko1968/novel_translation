@@ -89,12 +89,12 @@ def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]
     return integrated
 
 
-def translate_chunk_with_retry(database_path: str, chunk_text: str) -> str:
+def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str|None, Dict[str, Any]|None]:
     """1チャンクをリトライしながら翻訳する"""
     logger = getLogger("runner")
     last_translation = ""
     for i, stage in enumerate(STAGES, start=1):
-        if TRANSLATE_PROTOCOL == 'gemma4-26b':
+        if TRANSLATE_PROTOCOL == 'gemma4-26b': 
             response = httpx.post(
                 f'http://{TRANSLATE_SERVER_HOST}/v1/responses',
                 headers={"Content-Type": "application/json",
@@ -131,11 +131,58 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> str:
                 logger.debug(f"Checking response: {json.dumps(result_response.json().get("status"), ensure_ascii=False, indent=2)}")
                 if result_response.json().get("status") == "completed":
                     break
+                if result_response.json().get("status") == "incomplete":
+                    return last_translation, {"Error": "Incomplete response from translation server"}
             last_translation = result_response.json()["output"][0]["content"][0]["text"]
             bad, metrics = detect_repetition(last_translation)
             if not bad:
-                return last_translation
+                return last_translation, None
             logger.warning(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+        elif TRANSLATE_PROTOCOL == 'plamo-translate':
+            response = httpx.post(
+                f'http://{TRANSLATE_SERVER_HOST}/v1/responses',
+                headers={"Content-Type": "application/json",
+                         #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
+                         },
+                json={
+                    "model": "plamo-2-translate",
+                    "input": f"<|plamo:op|>dataset\ntranslation\n<|plamo:op|>input lang=English\n{chunk_text}\n<|plamo:op|>output lang=Japanese",
+                    "background": True,
+                    "temperature": stage["temp"],
+                    "stop": ["<|plamo:op|>"],
+                    #"top_p": stage["top_p"],
+                    #"frequency_penalty": stage["rep"],
+                    #"presence_penalty": stage["rep"],
+                },
+                timeout=1200.0,
+            )
+            while True:
+                sleep(5) # ポーリング間隔
+                update_queue(database_path)  # キューのURL更新をチェック
+                result_response = httpx.get(
+                    f'http://{TRANSLATE_SERVER_HOST}/v1/responses/{response.json()["id"]}',
+                    headers={"Content-Type": "application/json",
+                             #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
+                             },
+                    timeout=1200.0,
+                )
+                if result_response.status_code != 200:
+                    logger.error(f"翻訳サーバーエラー: {result_response.status_code} {result_response.text}")
+                    break
+                if result_response.is_error:
+                    logger.error(f"翻訳サーバーエラー: {result_response.status_code} {result_response.text}")
+                    break
+                logger.debug(f"Checking response: {json.dumps(result_response.json().get("status"), ensure_ascii=False, indent=2)}")
+                if result_response.json().get("status") == "completed":
+                    break
+                if result_response.json().get("status") == "incomplete":
+                    return last_translation, {"Error": "Incomplete response from translation server"}
+            last_translation = result_response.json()["output"][0]["content"][0]["text"]
+            bad, metrics = detect_repetition(last_translation)
+            if not bad:
+                return last_translation, None
+            logger.warning(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+
         else:   
             response = httpx.post(
                 f'http://{TRANSLATE_SERVER_HOST}/translate-text',
@@ -151,9 +198,9 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> str:
             last_translation = response.json()["translation"]
             bad, metrics = detect_repetition(last_translation)
             if not bad:
-                return last_translation
+                return last_translation, None
             logger.info(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
-    return last_translation  # 全段階NGでも最後の結果を返す
+    return last_translation, None  # 全段階NGでも最後の結果を返す
 
 
 def test_connection():
@@ -201,8 +248,11 @@ def translate_from_url(database_path: str, url: str):
     segments = []
     for i, group in enumerate(chunks):
         chunk_text = '\n\n'.join(group)
-        translation = translate_chunk_with_retry(database_path, chunk_text)
-        segments.append({"original": chunk_text, "translation": translation})
+        translation, error = translate_chunk_with_retry(database_path, chunk_text)
+        segments.append({"original": chunk_text, "translation": translation, "error": error})
+        if error:
+            logger.error(f"チャンク {i + 1}/{total} 翻訳エラー: {error}")
+            raise Exception(f"翻訳サーバーからの不完全な応答が検出されました。チャンク {i + 1}/{total} の翻訳が不完全です。")
         logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
         yield (i + 1, total, page_title)
     return segments
@@ -218,8 +268,11 @@ def translate(database_path: str, text: str):
     segments = []
     for i, group in enumerate(chunks):
         chunk_text = '\n\n'.join(group)
-        translation = translate_chunk_with_retry(database_path, chunk_text)
-        segments.append({"original": chunk_text, "translation": translation})
+        translation, error = translate_chunk_with_retry(database_path, chunk_text)
+        segments.append({"original": chunk_text, "translation": translation, "error": error})
+        if error:
+            logger.error(f"チャンク {i + 1}/{total} 翻訳エラー: {error}")
+            raise Exception(f"翻訳サーバーからの不完全な応答が検出されました。チャンク {i + 1}/{total} の翻訳が不完全です。")
         logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
         yield (i + 1, total, None)
     return segments
@@ -382,7 +435,7 @@ def main():
     handler.setFormatter(formatter)
     logger.addHandler(handler)
     logger.info('started.')
-
+    logger.info(f"Using translation server at: {TRANSLATE_SERVER_HOST} with protocol: {TRANSLATE_PROTOCOL}")
     # 翻訳サーバーへの接続をテスト
     if not test_connection():
         logger.warning("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
