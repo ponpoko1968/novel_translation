@@ -427,7 +427,7 @@ def parse_args():
 
 def main():
     logger = getLogger("runner")
-    logger.setLevel(logging.DEBUG)
+    logger.setLevel(os.getenv('LOG_LEVEL', 'INFO').upper())
     # ハンドラーの追加
     handler = logging.StreamHandler()
     formatter = logging.Formatter(
