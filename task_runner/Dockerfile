@@ -2,8 +2,8 @@
 FROM python:3.13-slim
 
 WORKDIR /root
-RUN mkdir -p .sender
-COPY .sender .sender
+#RUN mkdir -p .sender
+#COPY .sender .sender
 
 WORKDIR /app
 
