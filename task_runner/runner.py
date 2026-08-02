@@ -14,6 +14,7 @@ import nltk
 from nltk.tokenize import word_tokenize
 from readability import Document
 from bs4 import BeautifulSoup
+import sender as sender_module
 
 nltk.download('punkt', quiet=True)
 nltk.download('punkt_tab', quiet=True)
@@ -405,6 +406,7 @@ def main_loop(database_path: str, tinydb_path: str):
     try:
         while True:
             sleep(1)
+            _ = sender_module.get_credential()  # 認証情報の更新をチェック
             update_queue(database_path)  # キューのURL更新をチェック
             check_queue(database_path, tinydb_path)
     except KeyboardInterrupt:
