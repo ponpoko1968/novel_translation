@@ -64,7 +64,7 @@ services:
     env_file:
       - .env
     ports:
-      - "8099:8099"
+      - "8001:8001"
     environment:
       - VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
       - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN}
@@ -78,15 +78,17 @@ services:
       - --host
       - 0.0.0.0
       - --port
-      - "8099"
-      - --max-model-len
-      - "131072"
-      - --max-num-batched-tokens
-      - "8192"
+      - "8001"
+      #- --max-model-len
+      #- "131072"
+      #- --max-num-batched-tokens
+      #- "8192"
       - --max-num-seqs
-      - "1"
+      - "2"
+      - --moe-backend
+      - marlin   # 合わなければ marlin や flashinfer_cutlass も試す
       - --gpu-memory-utilization
-      - "0.90"
+      - "0.80"
       - --trust-remote-code
     networks:
       - app_network
@@ -121,16 +123,19 @@ services:
       - 0.0.0.0
       - --port
       - "8099"
+      # task_runnerは1チャンク(最大500トークン)ずつ逐次リクエストするため、
+      # コンテキスト長・同時実行数を絞ってKVキャッシュ/Mamba状態/活性化メモリを最小化する
       - --max-model-len
-      - "8192"
-#      - --max-num-batched-tokens
-#      - "8192"
+      - "4096"
+      - --max-num-batched-tokens
+      - "2048"
       - --max-num-seqs
-      - "32"
+      - "2"
       - --dtype
       - "bfloat16"
+      # 重み(bf16)だけで約17.8GiBあるため、これ未満には下げられない
       - --gpu-memory-utilization
-      - "0.90"
+      - "0.18"
       - --trust-remote-code
     networks:
       - app_network
