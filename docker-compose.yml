@@ -57,50 +57,6 @@ services:
     networks:
       - app_network
 
-  gemma4-26b:
-    image: vllm/vllm-openai:v0.23.0
-    volumes:
-      - ~/.cache/huggingface:/root/.cache/huggingface
-    env_file:
-      - .env
-    ports:
-      - "8001:8001"
-    environment:
-      - VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
-      - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN}
-      - TZ=${TZ:-Asia/Tokyo}
-      - VLLM_ENABLE_RESPONSES_API_STORE=1
-    command:
-      - --model
-      - nvidia/Gemma-4-26B-A4B-NVFP4
-      - --served-model-name
-      - gemma4-26b-a4b-nvfp4
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8001"
-      #- --max-model-len
-      #- "131072"
-      #- --max-num-batched-tokens
-      #- "8192"
-      - --max-num-seqs
-      - "2"
-      - --moe-backend
-      - marlin   # 合わなければ marlin や flashinfer_cutlass も試す
-      - --gpu-memory-utilization
-      - "0.80"
-      - --trust-remote-code
-    networks:
-      - app_network
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-    profiles: ["gemma4-26b"]
-
   plamo-translate:
     image: vllm/vllm-openai:latest-cu130
     volumes:
@@ -123,14 +79,14 @@ services:
       - 0.0.0.0
       - --port
       - "8099"
-      # task_runnerは1チャンク(最大500トークン)ずつ逐次リクエストするため、
-      # コンテキスト長・同時実行数を絞ってKVキャッシュ/Mamba状態/活性化メモリを最小化する
+      # 1チャンクは最大500トークンなので、コンテキスト長を絞ってKVキャッシュ/活性化メモリを最小化する
       - --max-model-len
       - "4096"
       - --max-num-batched-tokens
       - "2048"
+      # task_runnerがチャンクを並列送信するため、TRANSLATE_CONCURRENCY と揃える
       - --max-num-seqs
-      - "2"
+      - "4"
       - --dtype
       - "bfloat16"
       # 重み(bf16)だけで約17.8GiBあるため、これ未満には下げられない
@@ -190,6 +146,7 @@ services:
       - JSON_DATABASE_PATH=/app/data/database.json
       - TRANSLATE_SERVER_HOST=${TRANSLATE_SERVER_HOST:-localhost:8000}
       - COMPOSE_PROFILES=${COMPOSE_PROFILES:-translation_server}
+      - TRANSLATE_CONCURRENCY=${TRANSLATE_CONCURRENCY:-}
       - TZ=Asia/Tokyo
       - MAIL=${MAIL}
       - FROM=${FROM:-sender@example.com}

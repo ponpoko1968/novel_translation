@@ -10,6 +10,8 @@ import json
 from tinydb import TinyDB, Query
 import traceback
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import nltk
 from nltk.tokenize import word_tokenize
 from readability import Document
@@ -23,10 +25,15 @@ nltk.download('punkt_tab', quiet=True)
 TRANSLATE_SERVER_HOST = os.getenv('TRANSLATE_SERVER_HOST', 'localhost:8000')
 TRANSLATE_PROTOCOL = os.getenv('COMPOSE_PROFILES','translation_server')  # 'openai' or 'translation_server'
 
-if TRANSLATE_PROTOCOL == 'gemma4-26b':
-    MAX_TOKENS = 8192 # Gemma 4 26Bのコンテキストサイズに合わせる
-else:
-    MAX_TOKENS = 500 # チャンクの最大トークン数（モデルのコンテキストサイズに合わせて調整）
+MAX_TOKENS = 500 # チャンクの最大トークン数（モデルのコンテキストサイズに合わせて調整）
+
+# チャンクの同時翻訳数（vLLM系はサーバー側でバッチ処理できるため並列化する）
+# サーバー側の --max-num-seqs 以上にしても待たされるだけなので揃えておく
+_DEFAULT_CONCURRENCY = '4' if TRANSLATE_PROTOCOL == 'plamo-translate' else '1'
+TRANSLATE_CONCURRENCY = max(1, int(os.getenv('TRANSLATE_CONCURRENCY') or _DEFAULT_CONCURRENCY))
+
+# update_queue が複数スレッドから同時に走って同じURLを二重取得しないためのロック
+_update_queue_lock = threading.Lock()
 
 # 翻訳完了後のメール送信先
 MAIL_TO = os.getenv('MAIL', None)
@@ -95,51 +102,7 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
     logger = getLogger("runner")
     last_translation = ""
     for i, stage in enumerate(STAGES, start=1):
-        if TRANSLATE_PROTOCOL == 'gemma4-26b': 
-            response = httpx.post(
-                f'http://{TRANSLATE_SERVER_HOST}/v1/responses',
-                headers={"Content-Type": "application/json",
-                         #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
-                         },
-                json={
-                    "model": "gemma4-26b-a4b-nvfp4",
-                    "input": f"あなたは優秀な英日翻訳者・編集者です。\n以下の英文小説を日本語に翻訳してください。\n---\n{chunk_text}",
-                    "background": True,
-                    "temperature": stage["temp"],
-                    #"top_p": stage["top_p"],
-                    #"frequency_penalty": stage["rep"],
-                    #"presence_penalty": stage["rep"],
-                    "max_completion_tokens": 32768,
-                },
-                timeout=1200.0,
-            )
-            while True:
-                sleep(5) # ポーリング間隔
-                update_queue(database_path)  # キューのURL更新をチェック
-                result_response = httpx.get(
-                    f'http://{TRANSLATE_SERVER_HOST}/v1/responses/{response.json()["id"]}',
-                    headers={"Content-Type": "application/json",
-                             #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
-                             },
-                    timeout=1200.0,
-                )
-                if result_response.status_code != 200:
-                    logger.error(f"翻訳サーバーエラー: {result_response.status_code} {result_response.text}")
-                    break
-                if result_response.is_error:
-                    logger.error(f"翻訳サーバーエラー: {result_response.status_code} {result_response.text}")
-                    break
-                logger.debug(f"Checking response: {json.dumps(result_response.json().get("status"), ensure_ascii=False, indent=2)}")
-                if result_response.json().get("status") == "completed":
-                    break
-                if result_response.json().get("status") == "incomplete":
-                    return last_translation, {"Error": "Incomplete response from translation server"}
-            last_translation = result_response.json()["output"][0]["content"][0]["text"]
-            bad, metrics = detect_repetition(last_translation)
-            if not bad:
-                return last_translation, None
-            logger.warning(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
-        elif TRANSLATE_PROTOCOL == 'plamo-translate':
+        if TRANSLATE_PROTOCOL == 'plamo-translate':
             response = httpx.post(
                 f'http://{TRANSLATE_SERVER_HOST}/v1/responses',
                 headers={"Content-Type": "application/json",
@@ -221,6 +184,34 @@ def test_connection():
         return False
 
 
+def translate_chunks(database_path: str, chunks: List[List[str]], page_title: str|None):
+    """チャンクを TRANSLATE_CONCURRENCY 並列で翻訳し、完了するたびに進捗をyieldする。
+    結果は元のチャンク順で返す。"""
+    logger = getLogger("runner")
+    total = len(chunks)
+    texts = ['\n\n'.join(group) for group in chunks]
+    segments: List[Dict[str, Any]|None] = [None] * total
+    executor = ThreadPoolExecutor(max_workers=TRANSLATE_CONCURRENCY)
+    try:
+        futures = {executor.submit(translate_chunk_with_retry, database_path, text): i
+                   for i, text in enumerate(texts)}
+        done = 0
+        for future in as_completed(futures):
+            i = futures[future]
+            translation, error = future.result()
+            segments[i] = {"original": texts[i], "translation": translation, "error": error}
+            if error:
+                logger.error(f"チャンク {i + 1}/{total} 翻訳エラー: {error}")
+                raise Exception(f"翻訳サーバーからの不完全な応答が検出されました。チャンク {i + 1}/{total} の翻訳が不完全です。")
+            done += 1
+            logger.info(f"チャンク {i + 1}/{total} 翻訳完了 ({done}/{total})")
+            yield (done, total, page_title)
+    finally:
+        # エラー時は未着手のチャンクを取り消す（実行中のものは完了を待たずに抜ける）
+        executor.shutdown(wait=False, cancel_futures=True)
+    return segments
+
+
 def translate_from_url(database_path: str, url: str):
     logger = getLogger("runner")
     logger.debug(f"url={url}")
@@ -246,16 +237,7 @@ def translate_from_url(database_path: str, url: str):
 
     yield (0, total, page_title)
 
-    segments = []
-    for i, group in enumerate(chunks):
-        chunk_text = '\n\n'.join(group)
-        translation, error = translate_chunk_with_retry(database_path, chunk_text)
-        segments.append({"original": chunk_text, "translation": translation, "error": error})
-        if error:
-            logger.error(f"チャンク {i + 1}/{total} 翻訳エラー: {error}")
-            raise Exception(f"翻訳サーバーからの不完全な応答が検出されました。チャンク {i + 1}/{total} の翻訳が不完全です。")
-        logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
-        yield (i + 1, total, page_title)
+    segments = yield from translate_chunks(database_path, chunks, page_title)
     return segments
 
 
@@ -266,16 +248,7 @@ def translate(database_path: str, text: str):
     total = len(chunks)
     logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
 
-    segments = []
-    for i, group in enumerate(chunks):
-        chunk_text = '\n\n'.join(group)
-        translation, error = translate_chunk_with_retry(database_path, chunk_text)
-        segments.append({"original": chunk_text, "translation": translation, "error": error})
-        if error:
-            logger.error(f"チャンク {i + 1}/{total} 翻訳エラー: {error}")
-            raise Exception(f"翻訳サーバーからの不完全な応答が検出されました。チャンク {i + 1}/{total} の翻訳が不完全です。")
-        logger.info(f"チャンク {i + 1}/{total} 翻訳完了")
-        yield (i + 1, total, None)
+    segments = yield from translate_chunks(database_path, chunks, None)
     return segments
 
 def retrieve_from_url(url: str) -> tuple[str|None, str|None]:
@@ -299,6 +272,16 @@ def retrieve_from_url(url: str) -> tuple[str|None, str|None]:
 
 def update_queue(database_path: str):
     """URLから内容を取得してキューを更新する"""
+    # 他のスレッドが更新中ならスキップ（次のポーリングで再チェックされる）
+    if not _update_queue_lock.acquire(blocking=False):
+        return
+    try:
+        _update_queue(database_path)
+    finally:
+        _update_queue_lock.release()
+
+
+def _update_queue(database_path: str):
     conn = sqlite3.connect(database_path)
     cursor = conn.cursor()
     cursor.execute('SELECT task_id, url FROM task_queue WHERE status=0 AND content IS NULL AND url IS NOT NULL AND scrape_method = 0 ORDER BY task_order ASC')
@@ -378,7 +361,7 @@ def check_queue(database_path: str, tinydb_path: str):
                 conn.commit()
                 conn.close()
 
-                if MAIL_TO:
+                if MAIL_TO and len(MAIL_TO) > 0:
                     try:
                         from epub_builder import generate_and_send_epub
                         generate_and_send_epub(task_id, database_path, tinydb_path, MAIL_TO, MAIL_FROM)
@@ -438,6 +421,7 @@ def main():
     logger.addHandler(handler)
     logger.info('started.')
     logger.info(f"Using translation server at: {TRANSLATE_SERVER_HOST} with protocol: {TRANSLATE_PROTOCOL}")
+    logger.info(f"チャンク同時翻訳数: {TRANSLATE_CONCURRENCY}")
     # 翻訳サーバーへの接続をテスト
     if not test_connection():
         logger.warning("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
