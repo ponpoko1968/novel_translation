@@ -16,6 +16,7 @@ import nltk
 from nltk.tokenize import word_tokenize
 from readability import Document
 from bs4 import BeautifulSoup
+from openai import OpenAI
 import sender as sender_module
 
 nltk.download('punkt', quiet=True)
@@ -34,6 +35,14 @@ TRANSLATE_CONCURRENCY = max(1, int(os.getenv('TRANSLATE_CONCURRENCY') or _DEFAUL
 
 # update_queue が複数スレッドから同時に走って同じURLを二重取得しないためのロック
 _update_queue_lock = threading.Lock()
+
+# あらすじ生成用のOpenAI API互換サーバー
+SUMMARY_SERVER_URL = os.getenv('SUMMARY_SERVER_URL', 'http://pgx.home.arpa:8000/v1')
+SUMMARY_MODEL = os.getenv('SUMMARY_MODEL') or None  # 未指定時はサーバーの先頭のモデルを使う
+SUMMARY_MAX_INPUT_CHARS = int(os.getenv('SUMMARY_MAX_INPUT_CHARS') or '30000')  # 要約に渡す本文の最大文字数
+
+# あらすじ生成に失敗したタスク（毎秒リトライし続けないよう記録しておく）
+_synopsis_failed_tasks: set[str] = set()
 
 # 翻訳完了後のメール送信先
 MAIL_TO = os.getenv('MAIL', None)
@@ -300,6 +309,55 @@ def _update_queue(database_path: str):
         logger = getLogger("runner")
         logger.info(f"Task {task_id} content updated from URL: {url}")
 
+def generate_synopsis(text: str) -> str:
+    """OpenAI API互換サーバーで本文の要約（400字前後の日本語）を生成する"""
+    client = OpenAI(base_url=SUMMARY_SERVER_URL,
+                    api_key=os.getenv('SUMMARY_API_KEY', 'dummy'),
+                    timeout=600.0)
+    model = SUMMARY_MODEL or client.models.list().data[0].id
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system",
+             "content": "あなたは小説の編集者です。与えられた英語の小説本文を読み、日本語で400字前後のあらすじを書いてください。"
+                        "あらすじ本文のみを出力し、見出しや前置き・補足は付けないでください。"},
+            {"role": "user", "content": text[:SUMMARY_MAX_INPUT_CHARS]},
+        ],
+        temperature=0.3,
+    )
+    return (response.choices[0].message.content or '').strip()
+
+
+def update_synopsis(database_path: str):
+    """synopsisが未設定の処理待ちタスクのあらすじを生成して書き込む"""
+    logger = getLogger("runner")
+    conn = sqlite3.connect(database_path)
+    rows = conn.execute(
+        'SELECT task_id, content FROM task_queue WHERE status=0 AND content IS NOT NULL AND synopsis IS NULL ORDER BY task_order ASC').fetchall()
+    conn.close()
+    row = next((r for r in rows if r[0] not in _synopsis_failed_tasks), None)
+    if row is None:
+        return
+    task_id, content = row
+    try:
+        logger.info(f"Task {task_id} のあらすじを生成します")
+        synopsis = generate_synopsis(content)
+    except Exception as e:
+        logger.error(f"Task {task_id} のあらすじ生成エラー: {e}")
+        _synopsis_failed_tasks.add(task_id)
+        return
+    if not synopsis:
+        logger.warning(f"Task {task_id} のあらすじが空でした")
+        _synopsis_failed_tasks.add(task_id)
+        return
+    conn = sqlite3.connect(database_path)
+    conn.execute(
+        'UPDATE task_queue SET synopsis=?, updated_at=current_timestamp WHERE task_id=? AND synopsis IS NULL', (synopsis, task_id))
+    conn.commit()
+    conn.close()
+    logger.info(f"Task {task_id} のあらすじを更新しました（{len(synopsis)}字）")
+
+
 def check_queue(database_path: str, tinydb_path: str):
     logger = getLogger("runner")
     conn = sqlite3.connect(database_path)
@@ -391,6 +449,7 @@ def main_loop(database_path: str, tinydb_path: str):
             sleep(1)
             _ = sender_module.get_credential()  # 認証情報の更新をチェック
             update_queue(database_path)  # キューのURL更新をチェック
+            update_synopsis(database_path)  # あらすじ未設定のタスクを要約
             check_queue(database_path, tinydb_path)
     except KeyboardInterrupt:
         logger.info('exit by KeyboardInterrupt')

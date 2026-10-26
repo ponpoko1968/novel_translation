@@ -96,6 +96,7 @@ POST /enqueue
     url      : 翻訳対象のURL (任意)
     title    : タイトル (任意)
     author   : 著者名 (任意)
+    synopsis : あらすじ (任意)
     external_key : 外部キー (任意)
   Response:
     task_id, nickname, external_key, message
@@ -169,15 +170,15 @@ def close_db(exception):
 def generate_epub(task_id: str, temp_dir: str, font_file: str = 'fonts/NotoSerifJP-VariableFont_wght.ttf') -> tuple:
     """
     task_idからePubファイルを生成する共通処理
-    
+
     Args:
         task_id: タスクID
         temp_dir: 一時ディレクトリのパス
         font_file: 使用するフォントファイルのパス（デフォルト: NotoSerifJP-VariableFont_wght.ttf）
-    
+
     Returns:
         (epub_path, title, author_name) のタプル
-    
+
     Raises:
         ValueError: タスクが見つからない場合
         Exception: データベースエラーやePub生成エラー
@@ -185,28 +186,28 @@ def generate_epub(task_id: str, temp_dir: str, font_file: str = 'fonts/NotoSerif
     jsondb = get_json_db()
     db = get_db()
     cursor = db.cursor()
-    
+
     # タスクIDからタイトルと著者名を取得
     result = cursor.execute(
         "SELECT tq.title as title, tq.author AS author_name FROM task_queue tq WHERE tq.task_id = ?",
         (task_id, )).fetchone()
-    
+
     if not result:
         cursor.close()
         raise ValueError("Task not found")
-    
+
     title, author_name = result
     cursor.close()
-    
+
     # テンポラリディレクトリにマークダウンファイルを出力
     file_path = markdown.write_markdown_from_translated(
         task_id, jsondb, output_dir=temp_dir)
     script_dir = os.path.dirname(os.path.abspath(__file__))
     css_file = os.path.join(script_dir, 'epub.css')
-    
+
     # カバー画像をダウンロード
     image_path = download_image('https://picsum.photos/768/1024', temp_dir)
-    
+
     # pandocでePubに変換
     epub_path = os.path.join(temp_dir, f"{title}.epub")
     cmdline = [
@@ -226,7 +227,7 @@ def generate_epub(task_id: str, temp_dir: str, font_file: str = 'fonts/NotoSerif
     ]
     if image_path:
         cmdline.extend(["--epub-cover-image", image_path])
-    
+
     logging.debug(f"Running command: {' '.join(cmdline)}")
     subprocess.run(cmdline, check=True)
     logging.info(f"ePubファイルを生成しました: {epub_path}")
@@ -257,11 +258,11 @@ def build_markdown(task_id):
 def download_epub(task_id):
     """ePubファイルをダウンロードするエンドポイント"""
     temp_dir = tempfile.mkdtemp()
-    
+
     try:
         epub_path, title, author_name = generate_epub(task_id, temp_dir)
         epub_filename = f"{title}.epub"
-        
+
         # ファイルを送信後にテンポラリディレクトリを削除
         @after_this_request
         def cleanup(response):
@@ -286,6 +287,7 @@ def download_epub(task_id):
         shutil.rmtree(temp_dir, ignore_errors=True)
         logging.error(f"Error generating ePub: {e}")
         return jsonify({"error": str(e)}), 500
+
 
 @app.route('/download_md/<string:task_id>', methods=['GET'])
 def download_md(task_id):
@@ -373,9 +375,10 @@ def enqueue_task():
     external_key = request.json.get('external_key', None)
     title = request.json.get('title', None)
     author = request.json.get('author', None)
+    synopsis = request.json.get('synopsis', None)
     # タスクをデータベースに挿入
     insert_query = """
-    INSERT INTO task_queue (task_order, task_id, external_key, nickname, url, status, title, author, scrape_method, created_at, updated_at, error)
+    INSERT INTO task_queue (task_order, task_id, external_key, nickname, url, status, title, author, synopsis, scrape_method, created_at, updated_at, error)
     VALUES ((SELECT COALESCE(MAX(task_order), 0) + 1 FROM task_queue), -- task_order
         ?, -- task_id
         ?, -- external_key
@@ -384,6 +387,7 @@ def enqueue_task():
         0, -- status
         ?, -- title
         ?, -- author
+        ?, -- synopsis
         0, -- scrape_method
         CURRENT_TIMESTAMP, -- created_at
         CURRENT_TIMESTAMP, -- updated_at
@@ -394,7 +398,7 @@ def enqueue_task():
         task_id = str(uuid.uuid4())
         nickname = "-".join(coolname.generate(2))
         db.execute(insert_query,
-                   (task_id, external_key, nickname, text_url, title, author))
+                   (task_id, external_key, nickname, text_url, title, author, synopsis))
         db.commit()
         db.close()
         return jsonify({
@@ -441,7 +445,8 @@ def enqueue_raw():
         db = get_db()
         task_id = str(uuid.uuid4())
         nickname = "-".join(coolname.generate(2))
-        db.execute(insert_query, (task_id, nickname, author, title, synopsis, url, content))
+        db.execute(insert_query, (task_id, nickname,
+                   author, title, synopsis, url, content))
         db.commit()
         db.close()
     except sqlite3.Error as e:
@@ -507,13 +512,20 @@ def translate_text():
     text = data.get('text')
     target_language = data.get('target_language', 'en')
     response = httpx.post(
-        'http://localhost:8000/translate-raw',
-        content=text,
-        headers={"Content-Type": "text/plain"},
+        'http://plamo-translate:8099/v1/responses',
+        headers={"Content-Type": "application/json"},
+        json={
+            "model": "plamo-2-translate",
+            "input": f"<|plamo:op|>dataset\ntranslation\n<|plamo:op|>input lang=English\n{text}\n<|plamo:op|>output lang=Japanese",
+            "background": False,
+            "stop": ["<|plamo:op|>"],
+            # "top_p": stage["top_p"],
+            # "frequency_penalty": stage["rep"],
+            # "presence_penalty": stage["rep"],
+        },
         timeout=600.0,
     )
-    jsonresponse = json.loads(response.text)
-    translation = jsonresponse['translation']
+    translation = response.json()["output"][0]["content"][0]["text"]
     return jsonify({"translated_text": translation}), 200
 
     if not text:
@@ -550,7 +562,8 @@ def patch_epub_writing_mode(epub_path: str) -> None:
                 if item.filename == opf_target:
                     content = data.decode('utf-8')
                     meta_tag = '<meta name="primary-writing-mode" content="horizontal-rl"/>'
-                    content = content.replace('</metadata>', f'    {meta_tag}\n  </metadata>', 1)
+                    content = content.replace(
+                        '</metadata>', f'    {meta_tag}\n  </metadata>', 1)
                     data = content.encode('utf-8')
                     patched = True
                     logging.info(f"content.opfにprimary-writing-modeを挿入しました")

@@ -147,6 +147,8 @@ services:
       - TRANSLATE_SERVER_HOST=${TRANSLATE_SERVER_HOST:-localhost:8000}
       - COMPOSE_PROFILES=${COMPOSE_PROFILES:-translation_server}
       - TRANSLATE_CONCURRENCY=${TRANSLATE_CONCURRENCY:-}
+      - SUMMARY_SERVER_URL=${SUMMARY_SERVER_URL:-http://pgx.home.arpa:8000/v1}
+      - SUMMARY_MODEL=${SUMMARY_MODEL:-}
       - TZ=Asia/Tokyo
       - MAIL=${MAIL}
       - FROM=${FROM:-sender@example.com}
