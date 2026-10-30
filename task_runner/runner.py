@@ -132,6 +132,9 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
             while True:
                 sleep(5) # ポーリング間隔
                 update_queue(database_path)  # キューのURL更新をチェック
+                if 'id' not in response.json():
+                    logger.error(f"翻訳サーバーエラー: id not in response {response.status_code} {response.text}")
+                    return last_translation, {"Error": "Invalid response from translation server"}
                 result_response = httpx.get(
                     f'http://{TRANSLATE_SERVER_HOST}/v1/responses/{response.json()["id"]}',
                     headers={"Content-Type": "application/json",
@@ -140,10 +143,10 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
                     timeout=1200.0,
                 )
                 if result_response.status_code != 200:
-                    logger.error(f"翻訳サーバーエラー: {result_response.status_code} {result_response.text}")
+                    logger.error(f"翻訳サーバーエラー: status code not 200 {result_response.status_code} {result_response.text}")
                     break
                 if result_response.is_error:
-                    logger.error(f"翻訳サーバーエラー: {result_response.status_code} {result_response.text}")
+                    logger.error(f"翻訳サーバーエラー: is error {result_response.status_code} {result_response.text}")
                     break
                 logger.debug(f"Checking response: {json.dumps(result_response.json().get("status"), ensure_ascii=False, indent=2)}")
                 if result_response.json().get("status") == "completed":
@@ -180,12 +183,9 @@ def test_connection():
     """翻訳サーバーへの接続をテストする"""
     logger = getLogger("runner")
     try:
-        test_url = f'http://{TRANSLATE_SERVER_HOST}/translate-raw'
+        test_url = f'http://{TRANSLATE_SERVER_HOST}/health'
         logger.info(f"Testing connection to {test_url}")
-        response = httpx.post(test_url,
-                              content="test".encode('utf-8'),
-                              headers={"Content-Type": "text/plain"},
-                              timeout=10.0)
+        response = httpx.get(test_url, timeout=10.0)
         logger.info(f"Connection test successful: {response.status_code}")
         return True
     except Exception as e:
@@ -472,6 +472,8 @@ def parse_args():
 def main():
     logger = getLogger("runner")
     logger.setLevel(os.getenv('LOG_LEVEL', 'INFO').upper())
+    getLogger("httpcore.http11").setLevel(logging.WARNING)
+    getLogger("httpcore.connection").setLevel(logging.WARNING)
     # ハンドラーの追加
     handler = logging.StreamHandler()
     formatter = logging.Formatter(
