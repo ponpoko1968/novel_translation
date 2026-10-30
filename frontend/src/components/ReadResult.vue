@@ -22,6 +22,10 @@
             <v-icon>mdi-format-font-size-increase</v-icon>
           </v-btn>
         </v-btn-group>
+        <v-btn @click="enterFullscreen" variant="outlined" size="small" class="ml-2" :disabled="!result || loading">
+          <v-icon icon="mdi-fullscreen" class="mr-1" />
+          全画面
+        </v-btn>
       </v-col>
     </v-row>
 
@@ -65,7 +69,19 @@
 
       <!-- 縦書きテキスト表示 -->
       <v-row justify="center">
-        <v-col cols="12" md="10" lg="8" class="text-display-container">
+        <v-col cols="12" md="10" lg="8" class="text-display-container" :class="{ 'is-fullscreen': isFullscreen }">
+          <!-- 全画面モード終了ボタン -->
+          <v-btn
+            v-if="isFullscreen"
+            class="fullscreen-exit-button"
+            icon
+            size="small"
+            variant="tonal"
+            @click="exitFullscreen"
+          >
+            <v-icon>mdi-fullscreen-exit</v-icon>
+          </v-btn>
+
           <!-- 次のページボタン -->
           <v-btn 
             class="nav-button nav-button-prev"
@@ -80,7 +96,7 @@
           </v-btn>
 
           <v-card class="vertical-text-container" elevation="2">
-            <v-card-text class="pa-3">
+            <v-card-text class="pa-3 vertical-text-card-text">
               <div class="vertical-text-wrapper">
                 <div 
                   class="vertical-text" 
@@ -143,6 +159,7 @@ export default {
       tooltipText: '',
       tooltipActivator: null,
       showHelp: false,
+      isFullscreen: false,
       fontSize: 18 // デフォルトフォントサイズ
     };
   },
@@ -180,6 +197,15 @@ export default {
       
       return text;
     }
+  },
+  mounted() {
+    document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
+  },
+  beforeUnmount() {
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.onFullscreenChange);
+    document.body.style.overflow = '';
   },
   async created() {
     await this.fetchResult();
@@ -322,6 +348,12 @@ export default {
               behavior: 'smooth'
             });
             break;
+
+          case 'Escape':
+            if (this.isFullscreen) {
+              this.exitFullscreen();
+            }
+            break;
         }
       };
       
@@ -333,6 +365,34 @@ export default {
         document.removeEventListener('keydown', handleKeydown);
       });
 
+    },
+    enterFullscreen() {
+      // 本文表示部分を画面いっぱいに広げ、背後のページはスクロールさせない
+      this.isFullscreen = true;
+      document.body.style.overflow = 'hidden';
+      // ブラウザの全画面表示にも切り替える（非対応のブラウザ（iPhoneのSafari等）では画面内の全画面表示のみ）
+      const el = document.documentElement;
+      const request = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (request) {
+        Promise.resolve(request.call(el)).catch((err) => {
+          console.warn('ブラウザの全画面表示に切り替えられませんでした:', err);
+        });
+      }
+    },
+    exitFullscreen() {
+      this.isFullscreen = false;
+      document.body.style.overflow = '';
+      const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fullscreenElement) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        Promise.resolve(exit.call(document)).catch(() => {});
+      }
+    },
+    onFullscreenChange() {
+      // Escキー等でブラウザの全画面表示が解除されたら全画面モードも終了する
+      if (!(document.fullscreenElement || document.webkitFullscreenElement) && this.isFullscreen) {
+        this.exitFullscreen();
+      }
     },
     increaseFontSize() {
       if (this.fontSize < 32) {
@@ -481,6 +541,68 @@ export default {
   white-space: pre-wrap !important;
   max-width: 400px !important;
   word-wrap: break-word !important;
+}
+
+/* 全画面モード */
+.text-display-container.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+  background: #f5f5f5;
+}
+
+.is-fullscreen .vertical-text-container {
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.is-fullscreen .vertical-text-card-text {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.is-fullscreen .vertical-text-wrapper {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+}
+
+/* 全画面ではページ送りボタンを本文に重ねて表示し、本文の幅を確保する */
+.is-fullscreen .nav-button {
+  position: absolute;
+  margin: 0;
+}
+
+.is-fullscreen .nav-button-prev {
+  left: 4px;
+}
+
+.is-fullscreen .nav-button-next {
+  right: 4px;
+}
+
+.fullscreen-exit-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 11;
+  opacity: 0.6;
+}
+
+.fullscreen-exit-button:hover {
+  opacity: 1;
 }
 
 /* モバイル対応 */
