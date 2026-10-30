@@ -77,7 +77,7 @@
             icon
             size="small"
             variant="tonal"
-            @click="exitFullscreen"
+            @click="exitFullscreen()"
           >
             <v-icon>mdi-fullscreen-exit</v-icon>
           </v-btn>
@@ -97,7 +97,7 @@
 
           <v-card class="vertical-text-container" elevation="2">
             <v-card-text class="pa-3 vertical-text-card-text">
-              <div class="vertical-text-wrapper">
+              <div class="vertical-text-wrapper" @scroll="onWrapperScroll">
                 <div 
                   class="vertical-text" 
                   ref="verticalText"
@@ -201,11 +201,31 @@ export default {
   mounted() {
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
+    // 本文表示部分のサイズが変わったら（全画面の切り替え・ウィンドウサイズ変更等）読んでいた位置に戻す
+    this.readingPosition = { anchor: null, holdUntil: 0, scrollTimer: null, observedWrapper: null };
+    this.wrapperResizeObserver = new ResizeObserver(() => {
+      if (this.readingPosition.anchor) {
+        this.restoreReadingAnchor(this.readingPosition.anchor);
+      }
+    });
   },
   beforeUnmount() {
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
     document.removeEventListener('webkitfullscreenchange', this.onFullscreenChange);
     document.body.style.overflow = '';
+    this.wrapperResizeObserver.disconnect();
+    clearTimeout(this.readingPosition.scrollTimer);
+  },
+  updated() {
+    // 本文が描画されたらサイズ変更の監視を開始する
+    const wrapper = this.$refs.verticalText?.parentElement || null;
+    if (wrapper !== this.readingPosition.observedWrapper) {
+      this.wrapperResizeObserver.disconnect();
+      if (wrapper) {
+        this.wrapperResizeObserver.observe(wrapper);
+      }
+      this.readingPosition.observedWrapper = wrapper;
+    }
   },
   async created() {
     await this.fetchResult();
@@ -368,6 +388,8 @@ export default {
     },
     enterFullscreen() {
       // 本文表示部分を画面いっぱいに広げ、背後のページはスクロールさせない
+      // ブラウザの全画面表示への切り替えは少し遅れて画面サイズが変わるため、しばらく位置を保持する
+      this.holdReadingAnchor(this.captureReadingAnchor(), 1500);
       this.isFullscreen = true;
       document.body.style.overflow = 'hidden';
       // ブラウザの全画面表示にも切り替える（非対応のブラウザ（iPhoneのSafari等）では画面内の全画面表示のみ）
@@ -379,7 +401,8 @@ export default {
         });
       }
     },
-    exitFullscreen() {
+    exitFullscreen(anchor = this.captureReadingAnchor()) {
+      this.holdReadingAnchor(anchor, 1500);
       this.isFullscreen = false;
       document.body.style.overflow = '';
       const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement;
@@ -390,19 +413,90 @@ export default {
     },
     onFullscreenChange() {
       // Escキー等でブラウザの全画面表示が解除されたら全画面モードも終了する
+      // この時点では既に画面サイズが変わっているため、直前にスクロールしていた位置を使う
       if (!(document.fullscreenElement || document.webkitFullscreenElement) && this.isFullscreen) {
-        this.exitFullscreen();
+        this.exitFullscreen(this.readingPosition.anchor || this.captureReadingAnchor());
       }
     },
     increaseFontSize() {
       if (this.fontSize < 32) {
-        this.fontSize += 2;
+        this.changeFontSize(this.fontSize + 2);
       }
     },
     decreaseFontSize() {
       if (this.fontSize > 12) {
-        this.fontSize -= 2;
+        this.changeFontSize(this.fontSize - 2);
       }
+    },
+    changeFontSize(newSize) {
+      // フォントサイズ変更前に読んでいた位置の文字を記録し、変更後に同じ位置へスクロールし直す
+      this.holdReadingAnchor(this.captureReadingAnchor(), 300);
+      this.fontSize = newSize;
+    },
+    holdReadingAnchor(anchor, duration) {
+      // 指定時間はスクロールによる読書位置の更新を止め、レイアウト変更後に anchor の位置へ戻す
+      if (!anchor) return;
+      this.readingPosition.anchor = anchor;
+      this.readingPosition.holdUntil = Date.now() + duration;
+      this.$nextTick(() => this.restoreReadingAnchor(anchor));
+    },
+    onWrapperScroll() {
+      // スクロールが落ち着いたら読んでいる位置を記録する
+      clearTimeout(this.readingPosition.scrollTimer);
+      this.readingPosition.scrollTimer = setTimeout(() => {
+        const remaining = this.readingPosition.holdUntil - Date.now();
+        if (remaining > 0) {
+          // 位置の保持中にスクロールした場合は、保持期間の終了後に記録し直す
+          this.readingPosition.scrollTimer = setTimeout(() => this.onWrapperScroll(), remaining);
+          return;
+        }
+        this.readingPosition.anchor = this.captureReadingAnchor();
+      }, 200);
+    },
+    getCaretAt(x, y) {
+      if (document.caretPositionFromPoint) {
+        const pos = document.caretPositionFromPoint(x, y);
+        return pos && { node: pos.offsetNode, offset: pos.offset };
+      }
+      if (document.caretRangeFromPoint) {
+        const range = document.caretRangeFromPoint(x, y);
+        return range && { node: range.startContainer, offset: range.startOffset };
+      }
+      return null;
+    },
+    getCharRect(node, offset) {
+      const range = document.createRange();
+      const start = Math.min(offset, Math.max(node.length - 1, 0));
+      range.setStart(node, start);
+      range.setEnd(node, Math.min(start + 1, node.length));
+      return range.getBoundingClientRect();
+    },
+    captureReadingAnchor() {
+      const text = this.$refs.verticalText;
+      if (!text) return null;
+      const wrapper = text.parentElement;
+      const wrapperRect = wrapper.getBoundingClientRect();
+      // 縦書きなので表示領域の右上（最初に読む行の先頭付近）から左へ向かって文字を探す
+      const y = Math.max(wrapperRect.top, text.getBoundingClientRect().top) + 40 + this.fontSize;
+      const step = Math.max(this.fontSize / 2, 4);
+      for (let x = wrapperRect.right - 1; x > wrapperRect.left + wrapperRect.width / 2; x -= step) {
+        const caret = this.getCaretAt(x, y);
+        if (caret && caret.node.nodeType === Node.TEXT_NODE && text.contains(caret.node)) {
+          const charRect = this.getCharRect(caret.node, caret.offset);
+          return { ...caret, distanceFromRight: wrapperRect.right - charRect.right };
+        }
+      }
+      return null;
+    },
+    restoreReadingAnchor(anchor) {
+      const text = this.$refs.verticalText;
+      if (!text || !text.contains(anchor.node)) return;
+      const wrapper = text.parentElement;
+      const wrapperRect = wrapper.getBoundingClientRect();
+      const charRect = this.getCharRect(anchor.node, anchor.offset);
+      // 文字の右端が変更前と同じ位置に来るようにスクロールする
+      const delta = charRect.right - (wrapperRect.right - anchor.distanceFromRight);
+      wrapper.scrollBy({ left: delta, behavior: 'auto' });
     }
   },
   watch: {
