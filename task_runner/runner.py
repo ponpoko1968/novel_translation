@@ -14,6 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import nltk
 from nltk.tokenize import word_tokenize
+from nltk.tokenize.punkt import PunktTokenizer
 from readability import Document
 from bs4 import BeautifulSoup
 from openai import OpenAI
@@ -21,6 +22,12 @@ import sender as sender_module
 
 nltk.download('punkt', quiet=True)
 nltk.download('punkt_tab', quiet=True)
+
+# 長すぎる段落を文単位で分割するための文分割器（元のテキスト上の位置を得るために使う）
+_punkt_tokenizer = PunktTokenizer('english')
+
+# 段落の区切り（空白文字だけの行も空行として扱う）
+PARAGRAPH_SEPARATOR = re.compile(r'\r?\n(?:[ \t]*\r?\n)+')
 
 # 環境変数から翻訳サーバーのホストを取得
 TRANSLATE_SERVER_HOST = os.getenv('TRANSLATE_SERVER_HOST', 'localhost:8000')
@@ -81,24 +88,63 @@ def detect_repetition(
     }
 
 
+def _group_spans(text: str, spans, max_token_len: int) -> List[str]:
+    """text 上の連続する区間 spans を、トークン長が max_token_len を超えないようにまとめて切り出す"""
+    pieces = []
+    start = end = None
+    current_len = 0
+    for span_start, span_end in spans:
+        token_len = len(word_tokenize(text[span_start:span_end]))
+        if start is not None and current_len + token_len > max_token_len:
+            pieces.append(text[start:end])
+            start = None
+            current_len = 0
+        if start is None:
+            start = span_start
+        end = span_end
+        current_len += token_len
+    if start is not None:
+        pieces.append(text[start:end])
+    return pieces
+
+
+def split_long_paragraph(paragraph: str, max_token_len: int) -> List[str]:
+    """max_token_len を超える段落を文の区切りで分割する（1文で超える場合は語の区切りで分割する）"""
+    pieces = []
+    for piece in _group_spans(paragraph, _punkt_tokenizer.span_tokenize(paragraph), max_token_len):
+        if len(word_tokenize(piece)) > max_token_len:
+            word_spans = [m.span() for m in re.finditer(r'\S+', piece)]
+            pieces.extend(_group_spans(piece, word_spans, max_token_len))
+        else:
+            pieces.append(piece)
+    return pieces
+
+
 def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]:
     """
     トークン長が max_token_len を超えないように、
     str_list を順番にまとめてリストのリストとして返す。
+    1段落で max_token_len を超える場合は、文の区切りで分割してからまとめる。
     """
     integrated = []
     current_group: List[str] = []
     current_len = 0
 
-    for s in str_list:
-        token_len = len(word_tokenize(s))
-        if current_len + token_len > max_token_len and current_group:
-            integrated.append(current_group)
-            current_group = [s + '\n\n']
-            current_len = token_len
+    for paragraph in str_list:
+        paragraph_len = len(word_tokenize(paragraph))
+        if paragraph_len > max_token_len:
+            pieces = [(p, len(word_tokenize(p))) for p in split_long_paragraph(paragraph, max_token_len)]
         else:
-            current_group.append(s + '\n\n')
-            current_len += token_len
+            pieces = [(paragraph, paragraph_len)]
+
+        for s, token_len in pieces:
+            if current_len + token_len > max_token_len and current_group:
+                integrated.append(current_group)
+                current_group = [s + '\n\n']
+                current_len = token_len
+            else:
+                current_group.append(s + '\n\n')
+                current_len += token_len
 
     if current_group:
         integrated.append(current_group)
@@ -133,7 +179,7 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
                 sleep(5) # ポーリング間隔
                 update_queue(database_path)  # キューのURL更新をチェック
                 if 'id' not in response.json():
-                    logger.error(f"翻訳サーバーエラー: id not in response {response.status_code} {response.text}")
+                    logger.error(f"翻訳サーバーエラー: id not in response {response.status_code} {response.text} {len(chunk_text)}")
                     return last_translation, {"Error": "Invalid response from translation server"}
                 result_response = httpx.get(
                     f'http://{TRANSLATE_SERVER_HOST}/v1/responses/{response.json()["id"]}',
@@ -239,7 +285,7 @@ def translate_from_url(database_path: str, url: str):
         text = response.text
         page_title = None
 
-    paragraphs = re.split(r'(?:\r?\n){2,}', text)
+    paragraphs = PARAGRAPH_SEPARATOR.split(text)
     chunks = integrate_string(paragraphs, MAX_TOKENS)
     total = len(chunks)
     logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
@@ -252,7 +298,7 @@ def translate_from_url(database_path: str, url: str):
 
 def translate(database_path: str, text: str):
     logger = getLogger("runner")
-    paragraphs = re.split(r'(?:\r?\n){2,}', text)
+    paragraphs = PARAGRAPH_SEPARATOR.split(text)
     chunks = integrate_string(paragraphs, MAX_TOKENS) 
     total = len(chunks)
     logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
@@ -469,6 +515,12 @@ def parse_args():
     return parser.parse_args()
 
 
+class TimezoneFormatter(logging.Formatter):
+    """タイムスタンプをタイムゾーン付きのISO 8601形式（例: 2026-10-30T18:42:55.123+09:00）で出力する"""
+    def formatTime(self, record, datefmt=None):
+        return datetime.fromtimestamp(record.created).astimezone().isoformat(timespec='milliseconds')
+
+
 def main():
     logger = getLogger("runner")
     logger.setLevel(os.getenv('LOG_LEVEL', 'INFO').upper())
@@ -476,10 +528,15 @@ def main():
     getLogger("httpcore.connection").setLevel(logging.WARNING)
     # ハンドラーの追加
     handler = logging.StreamHandler()
-    formatter = logging.Formatter(
+    formatter = TimezoneFormatter(
         '%(asctime)s %(levelname)s %(name)s %(message)s')
     handler.setFormatter(formatter)
     logger.addHandler(handler)
+    # ルートロガーにも同じ書式を適用する（sender.py の basicConfig によるhttpx等のログにタイムスタンプを付ける）
+    for root_handler in logging.getLogger().handlers:
+        root_handler.setFormatter(formatter)
+    # runnerのログがルートロガー経由で二重に出力されないようにする
+    logger.propagate = False
     logger.info('started.')
     logger.info(f"Using translation server at: {TRANSLATE_SERVER_HOST} with protocol: {TRANSLATE_PROTOCOL}")
     logger.info(f"チャンク同時翻訳数: {TRANSLATE_CONCURRENCY}")
