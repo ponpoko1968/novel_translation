@@ -156,6 +156,8 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
     """1チャンクをリトライしながら翻訳する"""
     logger = getLogger("runner")
     last_translation = ""
+    if not chunk_text.strip():
+        return "", None  # 空白のみの入力はplamo-3のチャットテンプレートがエラーにするため翻訳しない
     for i, stage in enumerate(STAGES, start=1):
         if TRANSLATE_PROTOCOL == 'plamo-translate':
             response = httpx.post(
@@ -164,11 +166,12 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
                          #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
                          },
                 json={
-                    "model": "plamo-2-translate",
-                    "input": f"<|plamo:op|>dataset\ntranslation\n<|plamo:op|>input lang=English\n{chunk_text}\n<|plamo:op|>output lang=Japanese",
+                    "model": "plamo-3-translate",
+                    "input": chunk_text,
+                    "chat_template_kwargs": {"source_lang": "en", "target_lang": "ja"},
                     "background": True,
                     "temperature": stage["temp"],
-                    "stop": ["<|plamo:op|>"],
+                    "stop": ["<|plamo:tag|>", "<|plamo:bos|>"],
                     #"top_p": stage["top_p"],
                     #"frequency_penalty": stage["rep"],
                     #"presence_penalty": stage["rep"],

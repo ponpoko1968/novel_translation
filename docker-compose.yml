@@ -58,7 +58,8 @@ services:
       - app_network
 
   plamo-translate:
-    image: vllm/vllm-openai:latest-cu130
+    # Responses APIの chat_template_kwargs が必要なため v0.28.0 以降を使う
+    image: vllm/vllm-openai:v0.28.0
     volumes:
       - ~/.cache/huggingface:/root/.cache/huggingface
     env_file:
@@ -72,9 +73,9 @@ services:
       - VLLM_ENABLE_RESPONSES_API_STORE=1
     command:
       - --model
-      - pfnet/plamo-2-translate
+      - pfnet/plamo-3-translate-2b
       - --served-model-name
-      - plamo-2-translate
+      - plamo-3-translate
       - --host
       - 0.0.0.0
       - --port
@@ -89,9 +90,9 @@ services:
       - "4"
       - --dtype
       - "bfloat16"
-      # 重み(bf16)だけで約17.8GiBあるため、これ未満には下げられない
+      # 重み(bf16)は約5.8GB。KVキャッシュを含めても約12GB確保すれば足りる
       - --gpu-memory-utilization
-      - "0.18"
+      - "0.10"
       - --trust-remote-code
     networks:
       - app_network
