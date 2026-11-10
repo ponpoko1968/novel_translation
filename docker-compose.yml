@@ -118,6 +118,7 @@ services:
       - JSON_DATABASE_PATH=/app/data/database.json
       - MAIL=${MAIL}
       - TZ=${TZ:-Asia/Tokyo}
+      - TASK_PAGE_SIZE=${TASK_PAGE_SIZE:-20}
     volumes:
       - ./data:/app/data
     depends_on:

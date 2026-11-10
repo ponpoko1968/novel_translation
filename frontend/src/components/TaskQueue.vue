@@ -61,7 +61,16 @@
         </span>
       </div>
 
-      <v-card class="mb-4" v-for="task in filteredTasks" :key="task.id" outlined>
+      <div v-if="totalPages > 1" style="margin-bottom: 1em;">
+        <v-pagination
+          v-model="currentPage"
+          :length="totalPages"
+          :total-visible="7"
+          :disabled="loading"
+        />
+      </div>
+
+      <v-card class="mb-4" v-for="task in tasks" :key="task.id" outlined>
         <v-card-title style="display: flex; align-items: center;">
           <v-checkbox v-model="selectedTaskIds" :value="task.task_id" style="margin-right: 1em;" />
           <div v-if="task.status === 200" >
@@ -134,6 +143,23 @@
 
         </v-card-text>
       </v-card>
+
+      <div v-if="!loading && tasks.length === 0" style="color: #666; margin: 1em 0;">
+        該当するタスクはありません
+      </div>
+
+      <div v-if="totalPages > 1" style="display: flex; flex-direction: column; align-items: center;">
+        <v-pagination
+          v-model="currentPage"
+          :length="totalPages"
+          :total-visible="7"
+          :disabled="loading"
+          @update:model-value="scrollToTop"
+        />
+      </div>
+      <div v-if="total > 0" style="text-align: center; color: #666; font-size: 0.9em; margin-bottom: 1em;">
+        {{ rangeStart }}〜{{ rangeEnd }}件 / 全{{ total }}件
+      </div>
     </div>
 
     <!-- Toast メッセージ -->
@@ -168,6 +194,11 @@ export default {
   data() {
     return {
       tasks: [],
+      total: 0,
+      perPage: 20,
+      searchTimer: null,
+      // 古いリクエストの応答で表示が上書きされないよう、リクエストに連番を振る
+      requestSeq: 0,
       loading: true,
       error: null,
       statusOptions: [0, 100, 200, 500],
@@ -189,7 +220,6 @@ export default {
         200: 'mdi-check-circle-outline',
         500: 'mdi-alert-circle-outline',
       },
-      searchQuery: '',
       newUrl: '',
       showToast: false,
       toastMessage: '',
@@ -197,23 +227,30 @@ export default {
     };
   },
   computed: {
-    filteredTasks() {
-      let filtered = this.tasks;
-
-      // ステータスフィルタ
-      if (this.selectedStatus.length) {
-        filtered = filtered.filter(task => this.selectedStatus.includes(task.status));
+    totalPages() {
+      return Math.max(1, Math.ceil(this.total / this.perPage));
+    },
+    rangeStart() {
+      return (this.currentPage - 1) * this.perPage + 1;
+    },
+    rangeEnd() {
+      return Math.min(this.currentPage * this.perPage, this.total);
+    },
+    currentPage: {
+      get() {
+        return this.store.currentPage;
+      },
+      set(val) {
+        this.store.currentPage = val;
       }
-
-      // タイトル検索フィルタ
-      if (this.searchQuery && this.searchQuery.trim()) {
-        const query = this.searchQuery.toLowerCase();
-        filtered = filtered.filter(task =>
-          task.title && task.title.toLowerCase().includes(query)
-        );
+    },
+    searchQuery: {
+      get() {
+        return this.store.searchQuery;
+      },
+      set(val) {
+        this.store.searchQuery = val ?? '';
       }
-
-      return filtered;
     },
     selectedTaskIds: {
       get() {
@@ -232,8 +269,24 @@ export default {
       }
     },
   },
+  watch: {
+    currentPage() {
+      this.fetchTasks();
+    },
+    selectedStatus() {
+      this.resetPageAndFetch();
+    },
+    searchQuery() {
+      // 入力のたびにリクエストしないよう少し待ってから検索する
+      clearTimeout(this.searchTimer);
+      this.searchTimer = setTimeout(() => this.resetPageAndFetch(), 300);
+    },
+  },
   created() {
     this.fetchTasks();
+  },
+  beforeUnmount() {
+    clearTimeout(this.searchTimer);
   },
   methods: {
      async sendEpub(taskId) {
@@ -248,15 +301,46 @@ export default {
       }
     },
     async fetchTasks() {
+      const seq = ++this.requestSeq;
+      const params = { page: this.currentPage };
+      if (this.selectedStatus.length) {
+        params.status = this.selectedStatus.join(',');
+      }
+      if (this.searchQuery && this.searchQuery.trim()) {
+        params.q = this.searchQuery.trim();
+      }
       try {
         this.loading = true;
-        const response = await taskQueueApi.getTasks();
-        this.tasks = response.data;
+        const response = await taskQueueApi.getTasks(params);
+        if (seq !== this.requestSeq) return;
+        const { tasks, total, per_page } = response.data;
+        this.tasks = tasks;
+        this.total = total;
+        this.perPage = per_page;
+        // 削除などで現在ページが範囲外になった場合は最終ページへ移動する
+        if (this.tasks.length === 0 && this.total > 0 && this.currentPage > this.totalPages) {
+          this.currentPage = this.totalPages;
+        }
       } catch (err) {
+        if (seq !== this.requestSeq) return;
         this.error = err.message;
+        this.showToastMessage('タスク一覧の取得に失敗しました: ' + err.message, 'error');
       } finally {
-        this.loading = false;
+        if (seq === this.requestSeq) {
+          this.loading = false;
+        }
       }
+    },
+    resetPageAndFetch() {
+      if (this.currentPage !== 1) {
+        // currentPage の watcher から再取得される
+        this.currentPage = 1;
+      } else {
+        this.fetchTasks();
+      }
+    },
+    scrollToTop() {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     async deleteSelectedTasks() {
       if (!this.selectedTaskIds.length) return;
@@ -311,7 +395,8 @@ export default {
         await taskQueueApi.enqueueTask(this.newUrl, '');
         this.showToastMessage('タスクを追加しました', 'success');
         this.newUrl = '';
-        await this.fetchTasks();
+        // 新しいタスクは先頭ページに表示される
+        this.resetPageAndFetch();
       } catch (err) {
         this.showToastMessage('タスク追加に失敗しました: ' + err.message, 'error');
       }

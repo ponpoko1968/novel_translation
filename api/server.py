@@ -47,6 +47,15 @@ JSON_DATABASE = os.getenv('JSON_DATABASE_PATH', 'database.json')
 MAIL_TO = os.getenv('MAIL', None)
 MAIL_FROM = os.getenv('FROM', None)
 
+# タスク一覧の1ページあたりの件数（環境変数 TASK_PAGE_SIZE で変更可）
+try:
+    TASK_PAGE_SIZE = max(1, int(os.getenv('TASK_PAGE_SIZE', '20')))
+except ValueError:
+    logger.warning('TASK_PAGE_SIZE が不正な値のため、20を使用します')
+    TASK_PAGE_SIZE = 20
+# per_page で指定できる最大件数
+TASK_PAGE_SIZE_MAX = 200
+
 # データベース接続を取得
 
 
@@ -113,8 +122,14 @@ POST /enqueue-raw
     task_id, nickname, message
 
 GET /queue/tasks
-  タスク一覧を取得します。
-  Response: タスクオブジェクトの配列
+  タスク一覧をページ単位で取得します。
+  Query:
+    page     : ページ番号 (1始まり, 既定 1)
+    per_page : 1ページの件数 (既定は環境変数 TASK_PAGE_SIZE, 既定 20)
+    status   : ステータスでの絞り込み (カンマ区切り, 例: 0,100)
+    q        : タイトルの部分一致検索
+  Response:
+    tasks, total, page, per_page
 
 DELETE /queue/tasks
   タスクを削除します。
@@ -462,15 +477,47 @@ def enqueue_raw():
 
 @app.route('/queue/tasks', methods=['GET'])
 def get_queued_tasks():
+    # ページング用パラメータ
+    page = max(1, request.args.get('page', 1, type=int) or 1)
+    per_page = request.args.get('per_page', TASK_PAGE_SIZE, type=int) or TASK_PAGE_SIZE
+    per_page = min(max(1, per_page), TASK_PAGE_SIZE_MAX)
+
+    # 絞り込み条件（status はカンマ区切り、q はタイトルの部分一致）
+    conditions = []
+    params = []
+    status_param = request.args.get('status', '').strip()
+    if status_param:
+        try:
+            statuses = [int(s) for s in status_param.split(',') if s.strip()]
+        except ValueError:
+            return jsonify({"error": "status must be comma-separated integers"}), 400
+        if statuses:
+            conditions.append(f"tq.status IN ({','.join('?' for _ in statuses)})")
+            params.extend(statuses)
+    q = request.args.get('q', '').strip()
+    if q:
+        conditions.append("tq.title LIKE ? ESCAPE '\\'")
+        escaped = q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        params.append(f"%{escaped}%")
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
     db = get_db()
-    query = """SELECT tq.*
-            FROM task_queue tq
-            ORDER BY tq.task_order DESC"""
-    cursor = db.execute(query)
-    rows = cursor.fetchall()
-    cursor.close()
-    db.close()
-    return jsonify([dict(row) for row in rows]), 200
+    try:
+        total = db.execute(f"SELECT COUNT(*) FROM task_queue tq {where}", params).fetchone()[0]
+        query = f"""SELECT tq.*
+                FROM task_queue tq
+                {where}
+                ORDER BY tq.task_order DESC
+                LIMIT ? OFFSET ?"""
+        rows = db.execute(query, params + [per_page, (page - 1) * per_page]).fetchall()
+    finally:
+        db.close()
+    return jsonify({
+        "tasks": [dict(row) for row in rows],
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+    }), 200
 
 
 @app.route('/queue/tasks', methods=['OPTIONS'])
