@@ -101,41 +101,73 @@ paths:
   /queue/tasks:
     get:
       summary: タスクキュー取得
-      description: 翻訳タスクキューの一覧を取得する
+      description: 翻訳タスクキューの一覧をページ単位で取得する
+      parameters:
+        - name: page
+          in: query
+          description: ページ番号（1始まり）
+          schema:
+            type: integer
+            default: 1
+        - name: per_page
+          in: query
+          description: 1ページあたりの件数（既定は環境変数 TASK_PAGE_SIZE、未設定時20。最大200）
+          schema:
+            type: integer
+        - name: status
+          in: query
+          description: ステータスでの絞り込み（カンマ区切り。例 0,100）
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: タイトルの部分一致検索
+          schema:
+            type: string
       responses:
         '200':
           description: 取得成功
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    task_id:
-                      type: string
-                    story_id:
-                      type: string
-                    nickname:
-                      type: string
-                    url:
-                      type: string
-                    status:
-                      type: integer
-                    title:
-                      type: string
-                    created_at:
-                      type: string
-                      format: date-time
-                    updated_at:
-                      type: string
-                      format: date-time
-                    error:
-                      type: string
-                      nullable: true
-                    translated_synopsis:
-                      type: string
-                      nullable: true
+                type: object
+                properties:
+                  total:
+                    type: integer
+                    description: 条件に一致するタスクの総数
+                  page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  tasks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        task_id:
+                          type: string
+                        story_id:
+                          type: string
+                        nickname:
+                          type: string
+                        url:
+                          type: string
+                        status:
+                          type: integer
+                        title:
+                          type: string
+                        created_at:
+                          type: string
+                          format: date-time
+                        updated_at:
+                          type: string
+                          format: date-time
+                        error:
+                          type: string
+                          nullable: true
+                        translated_synopsis:
+                          type: string
+                          nullable: true
 
     delete:
       summary: タスク削除

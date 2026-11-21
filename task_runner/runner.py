@@ -44,7 +44,7 @@ TRANSLATE_CONCURRENCY = max(1, int(os.getenv('TRANSLATE_CONCURRENCY') or _DEFAUL
 _update_queue_lock = threading.Lock()
 
 # あらすじ生成用のOpenAI API互換サーバー
-SUMMARY_SERVER_URL = os.getenv('SUMMARY_SERVER_URL', 'http://pgx.home.arpa:8000/v1')
+SUMMARY_SERVER_URL = os.getenv('SUMMARY_SERVER_URL', 'http://localhost:8002/v1')
 SUMMARY_MODEL = os.getenv('SUMMARY_MODEL') or None  # 未指定時はサーバーの先頭のモデルを使う
 SUMMARY_MAX_INPUT_CHARS = int(os.getenv('SUMMARY_MAX_INPUT_CHARS') or '30000')  # 要約に渡す本文の最大文字数
 
@@ -56,11 +56,16 @@ MAIL_TO = os.getenv('MAIL', None)
 MAIL_FROM = os.getenv('FROM', 'sender@example.com')
 
 # --- 生成 + 段階リトライのステージ設定 ---
+# plamo_rep: plamo-translate(vLLM)に渡す repetition_penalty。
+#   plamo-3-translate-8b は "Pleeeease!" のような原文で「ぃぃぃ…」を出力上限まで繰り返すことがある。
+#   1.2で暴走は1割程度に減り、1.3では発生しなかった（1.3以上は言い回しが変わり始めるため初回は1.2にする）
 STAGES = [
-    dict(temp=0.5, top_p=0.9, rep=1.05, rep_ctx=128),
-    dict(temp=0.4, top_p=0.8, rep=1.12, rep_ctx=256),
-    dict(temp=0.3, top_p=0.7, rep=1.20, rep_ctx=512),
+    dict(temp=0.5, top_p=0.9, rep=1.05, rep_ctx=128, plamo_rep=1.2),
+    dict(temp=0.4, top_p=0.8, rep=1.12, rep_ctx=256, plamo_rep=1.3),
+    dict(temp=0.3, top_p=0.7, rep=1.20, rep_ctx=512, plamo_rep=1.4),
 ]
+# 1チャンク(最大500トークン)の訳文はこれで足りる。暴走時に早く打ち切るための上限
+PLAMO_MAX_OUTPUT_TOKENS = int(os.getenv('PLAMO_MAX_OUTPUT_TOKENS') or '2000')
 
 # --- 繰り返し検知（軽量） ---
 _sentence_splitter = re.compile(r'(?<=[.!?。！？])\s+')
@@ -156,6 +161,9 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
     """1チャンクをリトライしながら翻訳する"""
     logger = getLogger("runner")
     last_translation = ""
+    incomplete = False
+    if not chunk_text.strip():
+        return "", None  # 空白のみの入力はplamo-3のチャットテンプレートがエラーにするため翻訳しない
     for i, stage in enumerate(STAGES, start=1):
         if TRANSLATE_PROTOCOL == 'plamo-translate':
             response = httpx.post(
@@ -164,11 +172,14 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
                          #"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY', '')}"
                          },
                 json={
-                    "model": "plamo-2-translate",
-                    "input": f"<|plamo:op|>dataset\ntranslation\n<|plamo:op|>input lang=English\n{chunk_text}\n<|plamo:op|>output lang=Japanese",
+                    "model": "plamo-3-translate",
+                    "input": chunk_text,
+                    "chat_template_kwargs": {"source_lang": "en", "target_lang": "ja"},
                     "background": True,
                     "temperature": stage["temp"],
-                    "stop": ["<|plamo:op|>"],
+                    "repetition_penalty": stage["plamo_rep"],
+                    "max_output_tokens": PLAMO_MAX_OUTPUT_TOKENS,
+                    "stop": ["<|plamo:tag|>", "<|plamo:bos|>"],
                     #"top_p": stage["top_p"],
                     #"frequency_penalty": stage["rep"],
                     #"presence_penalty": stage["rep"],
@@ -198,8 +209,16 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
                 if result_response.json().get("status") == "completed":
                     break
                 if result_response.json().get("status") == "incomplete":
-                    return last_translation, {"Error": "Incomplete response from translation server"}
-            last_translation = result_response.json()["output"][0]["content"][0]["text"]
+                    break
+            result = result_response.json()
+            incomplete = result.get("status") == "incomplete"
+            output = result.get("output") or []
+            last_translation = output[0]["content"][0]["text"] if output else ""
+            if incomplete:
+                # 出力上限まで生成した＝繰り返しの暴走とみなし、ペナルティを強めて再試行する
+                logger.warning(f"出力が上限に達しました ステージ{i}, リトライ: "
+                               f"{result.get('incomplete_details')} 末尾={last_translation[-50:]!r}")
+                continue
             bad, metrics = detect_repetition(last_translation)
             if not bad:
                 return last_translation, None
@@ -222,6 +241,9 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
             if not bad:
                 return last_translation, None
             logger.info(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+    if incomplete:
+        logger.error(f"全ステージで出力が上限に達しました: {chunk_text[:100]!r}")
+        return last_translation, {"Error": "Incomplete response from translation server"}
     return last_translation, None  # 全段階NGでも最後の結果を返す
 
 
@@ -370,16 +392,18 @@ def generate_synopsis(text: str) -> str:
             {"role": "user", "content": text[:SUMMARY_MAX_INPUT_CHARS]},
         ],
         temperature=0.3,
+        # 要約に思考過程は不要なので、Qwen3系のthinkingを無効化して応答を速くする
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
     return (response.choices[0].message.content or '').strip()
 
 
 def update_synopsis(database_path: str):
-    """synopsisが未設定の処理待ちタスクのあらすじを生成して書き込む"""
+    """translated_synopsisが未設定の処理待ちタスクのあらすじを生成して書き込む"""
     logger = getLogger("runner")
     conn = sqlite3.connect(database_path)
     rows = conn.execute(
-        'SELECT task_id, content FROM task_queue WHERE status=0 AND content IS NOT NULL AND synopsis IS NULL ORDER BY task_order ASC').fetchall()
+        'SELECT task_id, content FROM task_queue WHERE status=0 AND content IS NOT NULL AND translated_synopsis IS NULL ORDER BY task_order ASC').fetchall()
     conn.close()
     row = next((r for r in rows if r[0] not in _synopsis_failed_tasks), None)
     if row is None:
@@ -398,7 +422,7 @@ def update_synopsis(database_path: str):
         return
     conn = sqlite3.connect(database_path)
     conn.execute(
-        'UPDATE task_queue SET synopsis=?, updated_at=current_timestamp WHERE task_id=? AND synopsis IS NULL', (synopsis, task_id))
+        'UPDATE task_queue SET translated_synopsis=?, updated_at=current_timestamp WHERE task_id=? AND translated_synopsis IS NULL', (synopsis, task_id))
     conn.commit()
     conn.close()
     logger.info(f"Task {task_id} のあらすじを更新しました（{len(synopsis)}字）")
