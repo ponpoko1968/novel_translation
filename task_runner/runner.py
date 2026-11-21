@@ -399,11 +399,11 @@ def generate_synopsis(text: str) -> str:
 
 
 def update_synopsis(database_path: str):
-    """synopsisが未設定の処理待ちタスクのあらすじを生成して書き込む"""
+    """translated_synopsisが未設定の処理待ちタスクのあらすじを生成して書き込む"""
     logger = getLogger("runner")
     conn = sqlite3.connect(database_path)
     rows = conn.execute(
-        'SELECT task_id, content FROM task_queue WHERE status=0 AND content IS NOT NULL AND synopsis IS NULL ORDER BY task_order ASC').fetchall()
+        'SELECT task_id, content FROM task_queue WHERE status=0 AND content IS NOT NULL AND translated_synopsis IS NULL ORDER BY task_order ASC').fetchall()
     conn.close()
     row = next((r for r in rows if r[0] not in _synopsis_failed_tasks), None)
     if row is None:
@@ -422,7 +422,7 @@ def update_synopsis(database_path: str):
         return
     conn = sqlite3.connect(database_path)
     conn.execute(
-        'UPDATE task_queue SET synopsis=?, updated_at=current_timestamp WHERE task_id=? AND synopsis IS NULL', (synopsis, task_id))
+        'UPDATE task_queue SET translated_synopsis=?, updated_at=current_timestamp WHERE task_id=? AND translated_synopsis IS NULL', (synopsis, task_id))
     conn.commit()
     conn.close()
     logger.info(f"Task {task_id} のあらすじを更新しました（{len(synopsis)}字）")
