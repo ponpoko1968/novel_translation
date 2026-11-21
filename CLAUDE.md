@@ -11,7 +11,7 @@ A novel translation and publishing system that translates English novels to Japa
 Three Docker Compose services + one external dependency:
 
 - **API** (`/api`) - Flask (Python 3.13) on port 5000 (exposed as 5001). REST API for task management, EPUB/Markdown generation via Pandoc, and Gmail-based email sending.
-- **Frontend** (`/frontend`) - Vue 3 + Vite + Vuetify SPA served by Nginx on port 3000. Nginx proxies `/api/` to the API service. The frontend API client in `src/api/taskQueue.js` hardcodes `http://127.0.0.1:5001` as the base URL.
+- **Frontend** (`/frontend`) - Vue 3 + Vite + Vuetify SPA served by Nginx over HTTPS on port 3443 (port 3000 redirects HTTP to HTTPS). Nginx proxies `/api/` to the API service, and the frontend API client in `src/api/taskQueue.js` uses `/api` as its base URL. Certificates live in `./certs` (`server.crt`/`server.key`); if missing, a self-signed one is generated at startup for `SSL_HOSTNAMES`.
 - **Task Runner** (`/task_runner`) - Background Python process polling SQLite every 1s for pending tasks. Uses `network_mode: host` for direct localhost access. Chunks text by token count (max 500 tokens via NLTK), calls the translation server for each chunk, and stores results in TinyDB.
 - **Translation Server** (`/translation_server`) - External FastAPI service on port 8000 using `mlx-community/plamo-2-translate`. Must be running separately before starting other services. Endpoint: `POST /translate-raw` (text/plain body).
 

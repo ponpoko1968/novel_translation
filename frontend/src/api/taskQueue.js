@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const apiClient = axios.create({
-  baseURL: `${window.location.protocol}//${window.location.hostname}:5001`, // Flask APIのベースURL（ブラウザの接続先ホストを使用）
+  baseURL: '/api', // nginx経由でFlask APIへプロキシする（HTTPSのページから混在コンテンツにならないように同一オリジンにする）
   headers: {
     'Content-Type': 'application/json',
   },

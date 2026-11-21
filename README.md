@@ -61,7 +61,7 @@ docker compose logs -f task_runner
 
 ## アクセス
 
-- **フロントエンド**: <http://localhost:3000>
+- **フロントエンド**: <https://localhost:3443>（<http://localhost:3000> はHTTPSへリダイレクト。証明書は `certs/server.crt`・`certs/server.key` を置けばそれを使い、無ければ `SSL_HOSTNAMES` 向けの自己署名証明書を自動生成）
 - **API**: <http://localhost:5001>
 
 フロントエンドからAPIへのアクセスは、Nginxのプロキシ経由で `/api/` パスを使用します。

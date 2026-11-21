@@ -132,8 +132,16 @@ services:
       dockerfile: Dockerfile
     ports:
       - "3000:3000"
+      - "${HTTPS_PORT:-3443}:3443"
     environment:
       - TZ=Asia/Tokyo
+      # HTTP→HTTPSリダイレクト先のポート（ホスト側の公開ポート）
+      - HTTPS_PORT=${HTTPS_PORT:-3443}
+      # 自己署名証明書のSAN（カンマ区切り、IPアドレスも可）
+      - SSL_HOSTNAMES=${SSL_HOSTNAMES:-localhost}
+    volumes:
+      # server.crt / server.key を置けばその証明書を使う（無ければ自己署名証明書を生成して保存）
+      - ./certs:/etc/nginx/certs
     depends_on:
       - api
     networks:
