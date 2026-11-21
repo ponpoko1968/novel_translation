@@ -139,6 +139,9 @@
             <v-btn @click="downloadMarkdown(task.task_id)" color="info" size="small">
               Markdownダウンロード
             </v-btn>
+            <v-btn @click="copySummary(task)" color="secondary" size="small" prepend-icon="mdi-content-copy">
+              サマリーをコピー
+            </v-btn>
           </div>
 
         </v-card-text>
@@ -386,6 +389,45 @@ export default {
         this.showToastMessage('Markdownダウンロードに失敗しました: ' + err.message, 'error');
       } finally {
         this.loading = false;
+      }
+    },
+    buildSummaryMarkdown(task) {
+      // 未設定の項目は出力しない
+      const sections = [];
+      sections.push(`${task.title || '(タイトルなし)'}`);
+      if (task.author) sections.push(`**著者:** ${task.author}`);
+      if (task.synopsis) sections.push(`## あらすじ\n\n${task.synopsis.trim()}`);
+      if (task.translated_synopsis) sections.push(`## あらすじ（日本語）\n\n${task.translated_synopsis.trim()}`);
+      if (task.url) sections.push(`## URL\n\n<${task.url}>`);
+      return sections.join('\n\n') + '\n';
+    },
+    async writeClipboard(text) {
+      // Clipboard APIはHTTPSなどのセキュアコンテキストでのみ使えるため、使えない場合はexecCommandで代替する
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        if (!document.execCommand('copy')) {
+          throw new Error('コピーコマンドが失敗しました');
+        }
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    },
+    async copySummary(task) {
+      try {
+        await this.writeClipboard(this.buildSummaryMarkdown(task));
+        this.showToastMessage('サマリーをクリップボードにコピーしました', 'success');
+      } catch (err) {
+        this.showToastMessage('サマリーのコピーに失敗しました: ' + err.message, 'error');
       }
     },
     async addTask() {
