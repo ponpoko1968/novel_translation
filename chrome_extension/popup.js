@@ -9,6 +9,81 @@ const synopsisInput = document.getElementById("synopsis");
 const bodyContentInput = document.getElementById("bodyContent");
 const previewEl = document.getElementById("preview");
 const apiUrlInput = document.getElementById("apiUrl");
+const glossaryRowsEl = document.getElementById("glossaryRows");
+const glossarySummaryEl = document.getElementById("glossarySummary");
+const glossaryDetailsEl = document.getElementById("glossary");
+const clearGlossaryBtn = document.getElementById("clearGlossaryBtn");
+
+// 用語集の入力欄の数
+const GLOSSARY_SIZE = 10;
+const glossaryInputs = [];
+
+// 用語集の入力欄（原語・訳語）を生成する
+for (let i = 0; i < GLOSSARY_SIZE; i++) {
+  const row = document.createElement("div");
+  row.className = "glossary-row";
+  const source = document.createElement("input");
+  source.type = "text";
+  source.placeholder = `原語 ${i + 1}`;
+  source.setAttribute("aria-label", `原語 ${i + 1}`);
+  const arrow = document.createElement("span");
+  arrow.className = "arrow";
+  arrow.textContent = "→";
+  const target = document.createElement("input");
+  target.type = "text";
+  target.placeholder = `訳語 ${i + 1}`;
+  target.setAttribute("aria-label", `訳語 ${i + 1}`);
+  row.append(source, arrow, target);
+  glossaryRowsEl.appendChild(row);
+  glossaryInputs.push({ source, target });
+}
+
+// 入力された用語の対を返す（両方空の行は除外）
+function getGlossary() {
+  return glossaryInputs
+    .map(({ source, target }) => ({
+      source: source.value.trim(),
+      target: target.value.trim(),
+    }))
+    .filter((e) => e.source || e.target);
+}
+
+function updateGlossarySummary() {
+  const count = getGlossary().length;
+  glossarySummaryEl.textContent =
+    count > 0 ? `用語集 (${count}件)` : "用語集 (任意)";
+}
+
+function saveGlossary() {
+  chrome.storage.local.set({ glossary: getGlossary() });
+  updateGlossarySummary();
+}
+
+for (const { source, target } of glossaryInputs) {
+  source.addEventListener("input", saveGlossary);
+  target.addEventListener("input", saveGlossary);
+}
+
+clearGlossaryBtn.addEventListener("click", () => {
+  for (const { source, target } of glossaryInputs) {
+    source.value = "";
+    target.value = "";
+  }
+  saveGlossary();
+});
+
+// 保存済みの用語集を読み込む（同じ作品の続きを送るときに使い回せるように）
+chrome.storage.local.get("glossary", (data) => {
+  const saved = Array.isArray(data.glossary) ? data.glossary : [];
+  saved.slice(0, GLOSSARY_SIZE).forEach((e, i) => {
+    glossaryInputs[i].source.value = e.source || "";
+    glossaryInputs[i].target.value = e.target || "";
+  });
+  updateGlossarySummary();
+  if (saved.length > 0) {
+    glossaryDetailsEl.open = true;
+  }
+});
 
 // 保存済みのAPI URLを読み込む
 chrome.storage.local.get("apiUrl", (data) => {
@@ -106,6 +181,16 @@ sendBtn.addEventListener("click", async () => {
     return;
   }
 
+  const glossary = getGlossary();
+  // 片方だけ入力された行を探す（行番号は入力欄の位置で示す）
+  const incomplete = glossaryInputs.findIndex(({ source, target }) =>
+    !source.value.trim() !== !target.value.trim());
+  if (incomplete >= 0) {
+    showStatus(`用語集の${incomplete + 1}件目は原語と訳語の両方を入力してください`, "error");
+    glossaryDetailsEl.open = true;
+    return;
+  }
+
   sendBtn.disabled = true;
   showStatus("送信中...", "info");
 
@@ -116,6 +201,7 @@ sendBtn.addEventListener("click", async () => {
     author: author,
     url: urlInput.value || undefined,
     synopsis: synopsisInput.value.trim() || undefined,
+    glossary: glossary.length > 0 ? glossary : undefined,
   };
 
   try {

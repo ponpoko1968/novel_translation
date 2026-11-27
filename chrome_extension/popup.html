@@ -89,6 +89,51 @@
       padding-top: 8px;
       border-top: 1px solid #eee;
     }
+    .glossary {
+      margin-bottom: 10px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      padding: 6px 8px;
+    }
+    .glossary summary {
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .glossary-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .glossary-row input[type="text"] {
+      margin-bottom: 4px;
+      padding: 4px 6px;
+    }
+    .glossary-row .arrow {
+      color: #999;
+      font-size: 12px;
+    }
+    .glossary-header {
+      display: flex;
+      gap: 4px;
+      margin: 6px 0 2px;
+      font-size: 11px;
+      color: #666;
+    }
+    .glossary-header span {
+      flex: 1;
+    }
+    .glossary-note {
+      font-size: 11px;
+      color: #666;
+      margin: 4px 0;
+    }
+    #clearGlossaryBtn {
+      background: #eee;
+      color: #333;
+      padding: 4px 10px;
+      font-size: 12px;
+    }
     .settings summary {
       font-size: 12px;
       cursor: pointer;
@@ -114,6 +159,14 @@
 
     <label for="synopsis">あらすじ (任意)</label>
     <textarea id="synopsis"></textarea>
+
+    <details class="glossary" id="glossary">
+      <summary id="glossarySummary">用語集 (任意)</summary>
+      <div class="glossary-note">原語と訳語の対を最大10個まで指定できます。入力内容は次回のために保存されます。</div>
+      <div class="glossary-header"><span>原語</span><span>訳語</span></div>
+      <div id="glossaryRows"></div>
+      <button type="button" id="clearGlossaryBtn">クリア</button>
+    </details>
 
     <label for="bodyContent">本文 (編集可能)</label>
     <textarea id="bodyContent"></textarea>
