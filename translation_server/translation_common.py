@@ -8,7 +8,7 @@ MODEL_PLAMO = "plamo"
 MODEL_TRANSLATEGEMMA = "translategemma"
 
 # --- デフォルトモデル名 ---
-PLAMO_DEFAULT_MODEL_NAME = "pfnet/plamo-2-translate"
+PLAMO_DEFAULT_MODEL_NAME = "pfnet/plamo-3-translate"
 TRANSLATEGEMMA_DEFAULT_MODEL_NAME = "Infomaniak-AI/vllm-translategemma-12b-it"
 
 # --- plamoプロンプトテンプレート ---
