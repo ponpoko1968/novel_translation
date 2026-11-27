@@ -215,7 +215,8 @@ POST /translate-text
   テキストを翻訳します（単発翻訳用）。
   Body (JSON):
     text            : 翻訳するテキスト (必須)
-    target_language : 翻訳先言語コード (任意, デフォルト: en)
+    source_language : 翻訳元言語コード (任意, デフォルト: en)
+    target_language : 翻訳先言語コード (任意, デフォルト: ja)
   Response:
     translated_text
 
@@ -623,36 +624,44 @@ def delete_tasks():
 
 @app.route('/translate-text', methods=['POST'])
 def translate_text():
-    """テキストを翻訳するエンドポイント"""
-    data = request.json
+    """テキストを翻訳するエンドポイント（plamo-3-translate を使用）"""
+    data = request.json or {}
     text = data.get('text')
-    target_language = data.get('target_language', 'en')
-    response = httpx.post(
-        'http://plamo-translate:8099/v1/responses',
-        headers={"Content-Type": "application/json"},
-        json={
-            "model": "plamo-2-translate",
-            "input": f"<|plamo:op|>dataset\ntranslation\n<|plamo:op|>input lang=English\n{text}\n<|plamo:op|>output lang=Japanese",
-            "background": False,
-            "stop": ["<|plamo:op|>"],
-            # "top_p": stage["top_p"],
-            # "frequency_penalty": stage["rep"],
-            # "presence_penalty": stage["rep"],
-        },
-        timeout=600.0,
-    )
-    translation = response.json()["output"][0]["content"][0]["text"]
-    return jsonify({"translated_text": translation}), 200
+    target_language = data.get('target_language') or 'ja'
+    source_language = data.get('source_language') or 'en'
 
-    if not text:
+    # 空白のみの入力はplamo-3のチャットテンプレートがエラーにするため受け付けない
+    if not isinstance(text, str) or not text.strip():
         return jsonify({"error": "text is required"}), 400
 
     try:
-        translated_text = markdown.translate_text(text, target_language)
-        return jsonify({"translated_text": translated_text}), 200
-    except Exception as e:
+        response = httpx.post(
+            'http://plamo-translate:8099/v1/responses',
+            headers={"Content-Type": "application/json"},
+            json={
+                "model": "plamo-3-translate",
+                "input": text,
+                # plamo-3-translate はチャットテンプレートでPFML3形式のプロンプトを組み立てる
+                "chat_template_kwargs": {"source_lang": source_language, "target_lang": target_language},
+                "background": False,
+                "temperature": 0,
+                "stop": ["<|plamo:tag|>", "<|plamo:bos|>"],
+            },
+            timeout=600.0,
+        )
+        response.raise_for_status()
+        result = response.json()
+        output = result.get("output") or []
+        if not output:
+            raise ValueError(f"翻訳結果が空です: status={result.get('status')}")
+        translation = output[0]["content"][0]["text"]
+    except (httpx.HTTPError, ValueError, KeyError, IndexError) as e:
         logging.error(f"Translation error: {e}")
-        return jsonify({"error": "Failed to translate text"}), 500
+        return jsonify({"error": "Failed to translate text"}), 502
+
+    if result.get("status") == "incomplete":
+        logging.warning(f"翻訳が出力上限で打ち切られました: {result.get('incomplete_details')}")
+    return jsonify({"translated_text": translation}), 200
 
 
 def patch_epub_writing_mode(epub_path: str) -> None:
