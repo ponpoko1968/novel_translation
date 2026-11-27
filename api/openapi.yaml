@@ -98,6 +98,113 @@ paths:
                   error:
                     type: string
 
+  /enqueue:
+    post:
+      summary: URL指定の翻訳タスク登録
+      description: URLを指定して翻訳タスクをキューに登録する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                title:
+                  type: string
+                author:
+                  type: string
+                synopsis:
+                  type: string
+                external_key:
+                  type: string
+                glossary:
+                  $ref: '#/components/schemas/Glossary'
+      responses:
+        '200':
+          description: タスク登録成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  task_id:
+                    type: string
+                  external_key:
+                    type: string
+                    nullable: true
+                  nickname:
+                    type: string
+        '400':
+          description: 用語集の指定が不正
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: タスク登録失敗
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /enqueue-raw:
+    post:
+      summary: テキスト指定の翻訳タスク登録
+      description: 翻訳対象のテキストを直接指定して翻訳タスクをキューに登録する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - content
+                - title
+                - author
+              properties:
+                content:
+                  type: string
+                title:
+                  type: string
+                author:
+                  type: string
+                url:
+                  type: string
+                synopsis:
+                  type: string
+                glossary:
+                  $ref: '#/components/schemas/Glossary'
+      responses:
+        '200':
+          description: タスク登録成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  task_id:
+                    type: string
+                  nickname:
+                    type: string
+        '400':
+          description: 必須項目の不足、または用語集の指定が不正
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: タスク登録失敗
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /queue/tasks:
     get:
       summary: タスクキュー取得
@@ -235,6 +342,29 @@ paths:
 
 components:
   schemas:
+    GlossaryEntry:
+      type: object
+      description: 用語集の1項目（原語と訳語の対）
+      required:
+        - source
+        - target
+      properties:
+        source:
+          type: string
+          description: 原語
+          maxLength: 200
+        target:
+          type: string
+          description: 訳語
+          maxLength: 200
+
+    Glossary:
+      type: array
+      description: 翻訳時に使う用語集（最大100件。原語・訳語が両方空の項目は無視される）
+      maxItems: 100
+      items:
+        $ref: '#/components/schemas/GlossaryEntry'
+
     Error:
       type: object
       properties:

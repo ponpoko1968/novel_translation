@@ -67,6 +67,19 @@ STAGES = [
 # 1チャンク(最大500トークン)の訳文はこれで足りる。暴走時に早く打ち切るための上限
 PLAMO_MAX_OUTPUT_TOKENS = int(os.getenv('PLAMO_MAX_OUTPUT_TOKENS') or '2000')
 
+# タスクごとの用語集テーブル（api/task_ddl.sql と同じ定義）
+GLOSSARY_DDL = """
+CREATE TABLE IF NOT EXISTS task_glossary (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  target TEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_task_glossary_task_id ON task_glossary(task_id);
+"""
+
 # --- 繰り返し検知（軽量） ---
 _sentence_splitter = re.compile(r'(?<=[.!?。！？])\s+')
 
@@ -157,9 +170,34 @@ def integrate_string(str_list: List[str], max_token_len: int) -> List[List[str]]
     return integrated
 
 
-def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str|None, Dict[str, Any]|None]:
-    """1チャンクをリトライしながら翻訳する"""
+def load_glossary(database_path: str, task_id: str) -> List[Dict[str, str]]:
+    """タスクに指定された用語集を指定順で読み込む"""
+    conn = sqlite3.connect(database_path)
+    try:
+        conn.executescript(GLOSSARY_DDL)  # 古いデータベースではテーブルが無いことがある
+        rows = conn.execute(
+            'SELECT source, target FROM task_glossary WHERE task_id=? ORDER BY sort_order, id',
+            (task_id,)).fetchall()
+    finally:
+        conn.close()
+    return [{"source": source, "target": target} for source, target in rows]
+
+
+def glossary_for_chunk(glossary: List[Dict[str, str]], chunk_text: str) -> List[Dict[str, str]]:
+    """チャンクに原語が出現する用語だけに絞り込む（大文字小文字は区別しない）。
+    無関係な用語を渡さないことで、入力トークンを節約し誤適用を防ぐ。"""
+    lowered = chunk_text.casefold()
+    return [entry for entry in glossary if entry["source"].casefold() in lowered]
+
+
+def translate_chunk_with_retry(database_path: str, chunk_text: str,
+                               glossary: List[Dict[str, str]]|None = None) -> tuple[str|None, Dict[str, Any]|None]:
+    """1チャンクをリトライしながら翻訳する。glossary は plamo-translate の用語集として渡す"""
     logger = getLogger("runner")
+    chunk_glossary = glossary_for_chunk(glossary or [], chunk_text)
+    chat_template_kwargs: Dict[str, Any] = {"source_lang": "en", "target_lang": "ja"}
+    if chunk_glossary:
+        chat_template_kwargs["glossary"] = chunk_glossary
     last_translation = ""
     incomplete = False
     if not chunk_text.strip():
@@ -174,7 +212,7 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str) -> tuple[str
                 json={
                     "model": "plamo-3-translate",
                     "input": chunk_text,
-                    "chat_template_kwargs": {"source_lang": "en", "target_lang": "ja"},
+                    "chat_template_kwargs": chat_template_kwargs,
                     "background": True,
                     "temperature": stage["temp"],
                     "repetition_penalty": stage["plamo_rep"],
@@ -261,16 +299,19 @@ def test_connection():
         return False
 
 
-def translate_chunks(database_path: str, chunks: List[List[str]], page_title: str|None):
+def translate_chunks(database_path: str, chunks: List[List[str]], page_title: str|None,
+                     glossary: List[Dict[str, str]]|None = None):
     """チャンクを TRANSLATE_CONCURRENCY 並列で翻訳し、完了するたびに進捗をyieldする。
     結果は元のチャンク順で返す。"""
     logger = getLogger("runner")
+    if glossary and TRANSLATE_PROTOCOL != 'plamo-translate':
+        logger.warning(f"用語集は plamo-translate でのみ使用できます（{len(glossary)}件を無視します）")
     total = len(chunks)
     texts = ['\n\n'.join(group) for group in chunks]
     segments: List[Dict[str, Any]|None] = [None] * total
     executor = ThreadPoolExecutor(max_workers=TRANSLATE_CONCURRENCY)
     try:
-        futures = {executor.submit(translate_chunk_with_retry, database_path, text): i
+        futures = {executor.submit(translate_chunk_with_retry, database_path, text, glossary): i
                    for i, text in enumerate(texts)}
         done = 0
         for future in as_completed(futures):
@@ -289,7 +330,7 @@ def translate_chunks(database_path: str, chunks: List[List[str]], page_title: st
     return segments
 
 
-def translate_from_url(database_path: str, url: str):
+def translate_from_url(database_path: str, url: str, glossary: List[Dict[str, str]]|None = None):
     logger = getLogger("runner")
     logger.debug(f"url={url}")
     result = httpx.get(url)
@@ -314,18 +355,18 @@ def translate_from_url(database_path: str, url: str):
 
     yield (0, total, page_title)
 
-    segments = yield from translate_chunks(database_path, chunks, page_title)
+    segments = yield from translate_chunks(database_path, chunks, page_title, glossary)
     return segments
 
 
-def translate(database_path: str, text: str):
+def translate(database_path: str, text: str, glossary: List[Dict[str, str]]|None = None):
     logger = getLogger("runner")
     paragraphs = PARAGRAPH_SEPARATOR.split(text)
     chunks = integrate_string(paragraphs, MAX_TOKENS) 
     total = len(chunks)
     logger.info(f"段落数: {len(paragraphs)}, チャンク数: {total}")
 
-    segments = yield from translate_chunks(database_path, chunks, None)
+    segments = yield from translate_chunks(database_path, chunks, None, glossary)
     return segments
 
 def retrieve_from_url(url: str) -> tuple[str|None, str|None]:
@@ -457,8 +498,12 @@ def check_queue(database_path: str, tinydb_path: str):
         conn = None
 
         try:
+            glossary = load_glossary(database_path, task_id)
+            if glossary:
+                logger.info(f"用語集 {len(glossary)}件を使用します: "
+                            + ", ".join(f"{e['source']}→{e['target']}" for e in glossary))
             if content is not None:
-                g = translate(database_path, content)
+                g = translate(database_path, content, glossary)
 
             try:
                 while True:

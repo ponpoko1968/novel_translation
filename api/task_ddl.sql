@@ -26,3 +26,14 @@ CREATE TABLE task_queue (
 ALTER TABLE task_queue ADD COLUMN content TEXT;
 ALTER TABLE task_queue ADD COLUMN synopsis TEXT;
 ALTER TABLE task_queue ADD COLUMN external_key TEXT;
+
+-- タスクごとの用語集（翻訳時に原語→訳語の対応を翻訳モデルへ渡す）
+CREATE TABLE IF NOT EXISTS task_glossary (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,       -- task_queue.task_id
+  sort_order INTEGER NOT NULL, -- 指定された順序
+  source TEXT NOT NULL,        -- 原語
+  target TEXT NOT NULL,        -- 訳語
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_task_glossary_task_id ON task_glossary(task_id);

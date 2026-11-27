@@ -24,6 +24,7 @@ Three Docker Compose services + one external dependency:
 ### Databases
 
 - **SQLite** (`data/database.db`) - Task queue metadata. Schema in `api/task_ddl.sql`. Status codes: 0=pending, 100=processing, 200=done, 201=interrupted, 202=cancelled, 500=error.
+  `task_glossary` holds per-task glossary pairs (`source`→`target`) given via the `glossary` field of `/enqueue` and `/enqueue-raw`. The task runner passes the terms that appear in each chunk to plamo-3-translate as `chat_template_kwargs.glossary`. The API and runner create the table if it is missing.
 - **TinyDB** (`data/database.json`) - Translation results (original + translated text pairs keyed by task_id).
 
 ## Build & Run Commands

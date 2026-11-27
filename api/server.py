@@ -56,6 +56,23 @@ except ValueError:
 # per_page で指定できる最大件数
 TASK_PAGE_SIZE_MAX = 200
 
+# 1タスクに指定できる用語の最大数
+GLOSSARY_MAX_ENTRIES = 100
+# 用語1件（原語・訳語それぞれ）の最大文字数
+GLOSSARY_MAX_TERM_LENGTH = 200
+
+GLOSSARY_DDL = """
+CREATE TABLE IF NOT EXISTS task_glossary (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  target TEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_task_glossary_task_id ON task_glossary(task_id);
+"""
+
 # データベース接続を取得
 
 
@@ -74,7 +91,46 @@ def get_json_db():
 
 def startup_event(app):
     db = get_db()
+    # 既存のデータベースにも用語集テーブルを作成する
+    db.executescript(GLOSSARY_DDL)
+    db.commit()
     logging.debug("Database connection established")
+
+
+def parse_glossary(data) -> list[dict]:
+    """リクエストの glossary を検証し、[{"source", "target"}] のリストを返す。
+    原語・訳語が両方空の行は無視する。不正な場合は ValueError を送出する。"""
+    glossary = data.get('glossary') if isinstance(data, dict) else None
+    if glossary is None:
+        return []
+    if not isinstance(glossary, list):
+        raise ValueError('glossary must be a list of {"source": ..., "target": ...}')
+    entries = []
+    for i, item in enumerate(glossary):
+        if not isinstance(item, dict):
+            raise ValueError(f'glossary[{i}] must be an object with "source" and "target"')
+        source = item.get('source') or ''
+        target = item.get('target') or ''
+        if not isinstance(source, str) or not isinstance(target, str):
+            raise ValueError(f'glossary[{i}].source and target must be strings')
+        source, target = source.strip(), target.strip()
+        if not source and not target:
+            continue
+        if not source or not target:
+            raise ValueError(f'glossary[{i}] requires both "source" and "target"')
+        if len(source) > GLOSSARY_MAX_TERM_LENGTH or len(target) > GLOSSARY_MAX_TERM_LENGTH:
+            raise ValueError(f'glossary[{i}] term is too long (max {GLOSSARY_MAX_TERM_LENGTH} characters)')
+        entries.append({'source': source, 'target': target})
+    if len(entries) > GLOSSARY_MAX_ENTRIES:
+        raise ValueError(f'glossary has too many entries (max {GLOSSARY_MAX_ENTRIES})')
+    return entries
+
+
+def insert_glossary(db, task_id: str, entries: list[dict]):
+    """用語集をタスクに紐づけて登録する（コミットは呼び出し側で行う）"""
+    db.executemany(
+        'INSERT INTO task_glossary (task_id, sort_order, source, target) VALUES (?, ?, ?, ?)',
+        [(task_id, i, e['source'], e['target']) for i, e in enumerate(entries)])
 
 
 def create_app():
@@ -107,6 +163,7 @@ POST /enqueue
     author   : 著者名 (任意)
     synopsis : あらすじ (任意)
     external_key : 外部キー (任意)
+    glossary : 用語集 (任意) [{"source": 原語, "target": 訳語}, ...]
   Response:
     task_id, nickname, external_key, message
 
@@ -118,6 +175,7 @@ POST /enqueue-raw
     author   : 著者名 (必須)
     url      : 参照URL (任意)
     synopsis : あらすじ (任意)
+    glossary : 用語集 (任意) [{"source": 原語, "target": 訳語}, ...]
   Response:
     task_id, nickname, message
 
@@ -391,6 +449,10 @@ def enqueue_task():
     title = request.json.get('title', None)
     author = request.json.get('author', None)
     synopsis = request.json.get('synopsis', None)
+    try:
+        glossary = parse_glossary(request.json)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     # タスクをデータベースに挿入
     insert_query = """
     INSERT INTO task_queue (task_order, task_id, external_key, nickname, url, status, title, author, synopsis, scrape_method, created_at, updated_at, error)
@@ -414,6 +476,7 @@ def enqueue_task():
         nickname = "-".join(coolname.generate(2))
         db.execute(insert_query,
                    (task_id, external_key, nickname, text_url, title, author, synopsis))
+        insert_glossary(db, task_id, glossary)
         db.commit()
         db.close()
         return jsonify({
@@ -437,6 +500,10 @@ def enqueue_raw():
     if content is None or title is None or author is None:
         return jsonify({"error":
                         "content, title, and author are required"}), 400
+    try:
+        glossary = parse_glossary(request.json)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
 
     # タスクをデータベースに挿入
     insert_query = """
@@ -462,6 +529,7 @@ def enqueue_raw():
         nickname = "-".join(coolname.generate(2))
         db.execute(insert_query, (task_id, nickname,
                    author, title, synopsis, url, content))
+        insert_glossary(db, task_id, glossary)
         db.commit()
         db.close()
     except sqlite3.Error as e:
@@ -540,6 +608,7 @@ def delete_tasks():
 
     try:
         db.execute(delete_query, task_ids)
+        db.execute(f"DELETE FROM task_glossary WHERE task_id IN ({placeholders})", task_ids)
         db.commit()
         db.close()
         return jsonify({
