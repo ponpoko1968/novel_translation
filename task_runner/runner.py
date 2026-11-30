@@ -10,7 +10,6 @@ import json
 from tinydb import TinyDB, Query
 import traceback
 import os
-import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import nltk
 from nltk.tokenize import word_tokenize
@@ -39,9 +38,6 @@ MAX_TOKENS = 500 # チャンクの最大トークン数（モデルのコンテ�
 # サーバー側の --max-num-seqs 以上にしても待たされるだけなので揃えておく
 _DEFAULT_CONCURRENCY = '4' if TRANSLATE_PROTOCOL == 'plamo-translate' else '1'
 TRANSLATE_CONCURRENCY = max(1, int(os.getenv('TRANSLATE_CONCURRENCY') or _DEFAULT_CONCURRENCY))
-
-# update_queue が複数スレッドから同時に走って同じURLを二重取得しないためのロック
-_update_queue_lock = threading.Lock()
 
 # あらすじ生成用のOpenAI API互換サーバー
 SUMMARY_SERVER_URL = os.getenv('SUMMARY_SERVER_URL', 'http://localhost:8002/v1')
@@ -226,7 +222,6 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str,
             )
             while True:
                 sleep(5) # ポーリング間隔
-                update_queue(database_path)  # キューのURL更新をチェック
                 if 'id' not in response.json():
                     logger.error(f"翻訳サーバーエラー: id not in response {response.status_code} {response.text} {len(chunk_text)}")
                     return last_translation, {"Error": "Invalid response from translation server"}
@@ -372,7 +367,8 @@ def translate(database_path: str, text: str, glossary: List[Dict[str, str]]|None
 def retrieve_from_url(url: str) -> tuple[str|None, str|None]:
     """指定されたURLからテキストを取得する"""
     logger = getLogger("runner")
-    response = httpx.get(url, follow_redirects=True)
+    response = httpx.get(url, follow_redirects=True, timeout=60.0)
+    response.raise_for_status()  # エラーページを本文として翻訳しないようにする
     content_type = response.headers.get('content-type', '')
 
     if 'text/html' in content_type:
@@ -387,36 +383,6 @@ def retrieve_from_url(url: str) -> tuple[str|None, str|None]:
         page_title = None
 
     return (page_title, text)
-
-def update_queue(database_path: str):
-    """URLから内容を取得してキューを更新する"""
-    # 他のスレッドが更新中ならスキップ（次のポーリングで再チェックされる）
-    if not _update_queue_lock.acquire(blocking=False):
-        return
-    try:
-        _update_queue(database_path)
-    finally:
-        _update_queue_lock.release()
-
-
-def _update_queue(database_path: str):
-    conn = sqlite3.connect(database_path)
-    cursor = conn.cursor()
-    cursor.execute('SELECT task_id, url FROM task_queue WHERE status=0 AND content IS NULL AND url IS NOT NULL AND scrape_method = 0 ORDER BY task_order ASC')
-    row = cursor.fetchone()
-    task_id = row[0] if row is not None else None
-    url = row[1] if row is not None else None
-    cursor.close()
-    conn.close()
-    if task_id is not None and url is not None:
-        page_title, content = retrieve_from_url(url)
-        conn = sqlite3.connect(database_path)
-        conn.execute(
-            'UPDATE task_queue SET content=?, title=?, updated_at=current_timestamp WHERE task_id=?', (content, page_title, task_id))
-        conn.commit()
-        conn.close()
-        logger = getLogger("runner")
-        logger.info(f"Task {task_id} content updated from URL: {url}")
 
 def generate_synopsis(text: str) -> str:
     """OpenAI API互換サーバーで本文の要約（400字前後の日本語）を生成する"""
@@ -440,11 +406,12 @@ def generate_synopsis(text: str) -> str:
 
 
 def update_synopsis(database_path: str):
-    """translated_synopsisが未設定の処理待ちタスクのあらすじを生成して書き込む"""
+    """translated_synopsisが未設定のタスクのあらすじを生成して書き込む。
+    URL指定のタスクは翻訳開始時に本文を取得するため、完了済みのタスクも対象にする"""
     logger = getLogger("runner")
     conn = sqlite3.connect(database_path)
     rows = conn.execute(
-        'SELECT task_id, content FROM task_queue WHERE status=0 AND content IS NOT NULL AND translated_synopsis IS NULL ORDER BY task_order ASC').fetchall()
+        'SELECT task_id, content FROM task_queue WHERE status IN (0, 200) AND content IS NOT NULL AND translated_synopsis IS NULL ORDER BY task_order ASC').fetchall()
     conn.close()
     row = next((r for r in rows if r[0] not in _synopsis_failed_tasks), None)
     if row is None:
@@ -473,8 +440,12 @@ def check_queue(database_path: str, tinydb_path: str):
     logger = getLogger("runner")
     conn = sqlite3.connect(database_path)
     cursor = conn.cursor()
+    # 本文があるタスクに加え、本文未取得のURL指定タスク（scrape_method=0）も対象にする。
+    # 外部サイトへのアクセスはタスクの処理開始時に1件ずつ行い、連続アクセスを避ける
     cursor.execute(
-        'SELECT task_id,url,nickname,title, content, scrape_method FROM task_queue WHERE status=0 AND content IS NOT NULL order by task_order asc')
+        'SELECT task_id,url,nickname,title, content, scrape_method FROM task_queue '
+        'WHERE status=0 AND (content IS NOT NULL OR (url IS NOT NULL AND scrape_method = 0)) '
+        'order by task_order asc')
     row = cursor.fetchone()
 
     cursor.close()
@@ -498,12 +469,28 @@ def check_queue(database_path: str, tinydb_path: str):
         conn = None
 
         try:
+            if content is None:
+                # URLから本文を取得する（取得に失敗した場合はエラーとしてタスクを終了する）
+                logger.info(f"URLから本文を取得します: {url}")
+                page_title, content = retrieve_from_url(url)
+                if not content or not content.strip():
+                    raise Exception(f"URLから本文を取得できませんでした: {url}")
+                if page_title:
+                    title = page_title
+                conn = sqlite3.connect(database_path)
+                conn.execute(
+                    'UPDATE task_queue SET content=?, title=?, updated_at=current_timestamp WHERE task_id=?',
+                    (content, title, task_id))
+                conn.commit()
+                conn.close()
+                conn = None
+                logger.info(f"Task {task_id} content updated from URL: {url}")
+
             glossary = load_glossary(database_path, task_id)
             if glossary:
                 logger.info(f"用語集 {len(glossary)}件を使用します: "
                             + ", ".join(f"{e['source']}→{e['target']}" for e in glossary))
-            if content is not None:
-                g = translate(database_path, content, glossary)
+            g = translate(database_path, content, glossary)
 
             try:
                 while True:
@@ -563,7 +550,6 @@ def main_loop(database_path: str, tinydb_path: str):
         while True:
             sleep(1)
             _ = sender_module.get_credential()  # 認証情報の更新をチェック
-            update_queue(database_path)  # キューのURL更新をチェック
             update_synopsis(database_path)  # あらすじ未設定のタスクを要約
             check_queue(database_path, tinydb_path)
     except KeyboardInterrupt:
