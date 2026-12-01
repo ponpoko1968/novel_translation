@@ -294,6 +294,46 @@ def test_connection():
         return False
 
 
+# サーバーが落ちているときにヘルスチェックを再試行する間隔（秒）
+HEALTH_RETRY_INTERVAL = float(os.getenv('HEALTH_RETRY_INTERVAL') or '10')
+# 直前のヘルスチェック結果（状態が変わったときだけログを出すために保持する）
+_last_server_health: Dict[str, bool] = {}
+
+
+def check_server_health() -> Dict[str, bool]:
+    """翻訳サーバーと要約サーバーのヘルスチェックを行い、サーバー名→稼働中かを返す"""
+    health: Dict[str, bool] = {}
+    try:
+        response = httpx.get(f'http://{TRANSLATE_SERVER_HOST}/health', timeout=5.0)
+        health['翻訳サーバー'] = response.status_code == 200
+    except httpx.HTTPError:
+        health['翻訳サーバー'] = False
+    if SUMMARY_SERVER_URL:
+        try:
+            # OpenAI API互換サーバーなのでモデル一覧の取得で稼働を確認する
+            response = httpx.get(f'{SUMMARY_SERVER_URL.rstrip("/")}/models',
+                                 headers={"Authorization": f"Bearer {os.getenv('SUMMARY_API_KEY', 'dummy')}"},
+                                 timeout=5.0)
+            health['要約サーバー'] = response.status_code == 200
+        except httpx.HTTPError:
+            health['要約サーバー'] = False
+    return health
+
+
+def servers_available() -> bool:
+    """翻訳サーバー・要約サーバーがすべて稼働中ならTrue。状態が変わったときだけログを出す"""
+    logger = getLogger("runner")
+    health = check_server_health()
+    for name, ok in health.items():
+        if _last_server_health.get(name) != ok:
+            if ok:
+                logger.info(f"{name}が稼働中です")
+            else:
+                logger.warning(f"{name}に接続できません。復旧するまでタスクの処理を保留します")
+            _last_server_health[name] = ok
+    return all(health.values())
+
+
 def translate_chunks(database_path: str, chunks: List[List[str]], page_title: str|None,
                      glossary: List[Dict[str, str]]|None = None):
     """チャンクを TRANSLATE_CONCURRENCY 並列で翻訳し、完了するたびに進捗をyieldする。
@@ -421,6 +461,10 @@ def update_synopsis(database_path: str):
         logger.info(f"Task {task_id} のあらすじを生成します")
         synopsis = generate_synopsis(content)
     except Exception as e:
+        if not servers_available():
+            # サーバーが落ちた場合は復旧後に再試行する
+            logger.warning(f"Task {task_id} のあらすじ生成を中断しました（サーバー停止）: {e}")
+            return
         logger.error(f"Task {task_id} のあらすじ生成エラー: {e}")
         _synopsis_failed_tasks.add(task_id)
         return
@@ -529,10 +573,22 @@ def check_queue(database_path: str, tinydb_path: str):
                         logger.error(f"ePub生成・メール送信エラー: {epub_err}")
 
         except Exception as e:
-            logger.error(f"Error processing task {row[2]}: {e}")
-            traceback.print_exc()
             if conn is not None:
                 conn.close()
+                conn = None
+            if not servers_available():
+                # サーバーが落ちたことによる失敗はエラーにせず、処理待ちに戻して復旧後に再実行する
+                # （URL指定のタスクは取得済みの本文を保存しているため、再取得はしない）
+                logger.warning(f"サーバー停止のため Task {row[2]} を処理待ちに戻します: {e}")
+                conn = sqlite3.connect(database_path)
+                conn.execute(
+                    'UPDATE task_queue SET status=0, progress=NULL, total=NULL, updated_at=current_timestamp WHERE task_id=?',
+                    (task_id,))
+                conn.commit()
+                conn.close()
+                return
+            logger.error(f"Error processing task {row[2]}: {e}")
+            traceback.print_exc()
             conn = sqlite3.connect(database_path)
             conn.execute(
                     'UPDATE task_queue SET status=500, updated_at=current_timestamp, error = ? WHERE task_id=?', (str(e), row[0]))
@@ -549,6 +605,10 @@ def main_loop(database_path: str, tinydb_path: str):
     try:
         while True:
             sleep(1)
+            # 翻訳サーバー・要約サーバーのどちらかが落ちていたら、タスクには触れずに復旧を待つ
+            if not servers_available():
+                sleep(HEALTH_RETRY_INTERVAL)
+                continue
             _ = sender_module.get_credential()  # 認証情報の更新をチェック
             update_synopsis(database_path)  # あらすじ未設定のタスクを要約
             check_queue(database_path, tinydb_path)
