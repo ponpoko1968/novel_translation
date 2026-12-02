@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS task_glossary (
 CREATE INDEX IF NOT EXISTS idx_task_glossary_task_id ON task_glossary(task_id);
 """
 
+USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
+
+
 # --- 繰り返し検知（軽量） ---
 _sentence_splitter = re.compile(r'(?<=[.!?。！？])\s+')
 
@@ -368,8 +371,8 @@ def translate_chunks(database_path: str, chunks: List[List[str]], page_title: st
 def translate_from_url(database_path: str, url: str, glossary: List[Dict[str, str]]|None = None):
     logger = getLogger("runner")
     logger.debug(f"url={url}")
-    result = httpx.get(url)
-    response = httpx.get(url, follow_redirects=True)
+    headers = {"User-Agent": USER_AGENT}
+    response = httpx.get(url, headers=headers, follow_redirects=True, )
     content_type = response.headers.get('content-type', '')
 
     if 'text/html' in content_type:
@@ -407,7 +410,8 @@ def translate(database_path: str, text: str, glossary: List[Dict[str, str]]|None
 def retrieve_from_url(url: str) -> tuple[str|None, str|None]:
     """指定されたURLからテキストを取得する"""
     logger = getLogger("runner")
-    response = httpx.get(url, follow_redirects=True, timeout=60.0)
+    headers = {"User-Agent": USER_AGENT}
+    response = httpx.get(url, headers=headers, follow_redirects=True, timeout=60.0)
     response.raise_for_status()  # エラーページを本文として翻訳しないようにする
     content_type = response.headers.get('content-type', '')
 
