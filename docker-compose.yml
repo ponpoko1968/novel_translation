@@ -62,6 +62,8 @@ services:
     image: vllm/vllm-openai:v0.28.0
     volumes:
       - ~/.cache/huggingface:/root/.cache/huggingface
+      # torch.compile・FlashInferの調整結果をキャッシュして再起動を速くする
+      - vllm_cache:/root/.cache/vllm
     env_file:
       - .env
     ports:
@@ -90,7 +92,8 @@ services:
       - "4"
       - --dtype
       - "bfloat16"
-      # 重み(bf16)は約5.8GB。KVキャッシュを含めても約12GB確保すれば足りる
+      # 重み(NVFP4)は約5.9GiB、活性化・CUDAGraphを含めて約8.7GiB。残りはKVキャッシュに使われる
+      # （0.30で約28.6GiB=約46万トークン。max-num-seqs 4 × max-model-len 4096 に対して十分すぎる量）
       - --gpu-memory-utilization
       - "0.15"
       - --trust-remote-code
