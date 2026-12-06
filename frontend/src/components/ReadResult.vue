@@ -160,7 +160,7 @@ export default {
       tooltipActivator: null,
       showHelp: false,
       isFullscreen: false,
-      fontSize: 18 // デフォルトフォントサイズ
+      fontSize: 28 // デフォルトフォントサイズ
     };
   },
   computed: {
