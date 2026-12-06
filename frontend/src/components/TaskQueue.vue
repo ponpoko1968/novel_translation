@@ -288,10 +288,20 @@ export default {
   created() {
     this.fetchTasks();
   },
+  mounted() {
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+  },
   beforeUnmount() {
     clearTimeout(this.searchTimer);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
   },
   methods: {
+    // ブラウザのタブがアクティブになったら、更新ボタンと同じ再取得を行う
+    onVisibilityChange() {
+      if (document.visibilityState === 'visible' && !this.loading) {
+        this.fetchTasks();
+      }
+    },
      async sendEpub(taskId) {
       try {
         this.loading = true;
