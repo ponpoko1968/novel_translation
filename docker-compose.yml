@@ -95,7 +95,7 @@ services:
       # 重み(NVFP4)は約5.9GiB、活性化・CUDAGraphを含めて約8.7GiB。残りはKVキャッシュに使われる
       # （0.30で約28.6GiB=約46万トークン。max-num-seqs 4 × max-model-len 4096 に対して十分すぎる量）
       - --gpu-memory-utilization
-      - "0.15"
+      - "0.30"
       - --trust-remote-code
     networks:
       - app_network
@@ -207,6 +207,91 @@ services:
       - --speculative-config
       - '{"method":"mtp","num_speculative_tokens":2}'
 
+  # 要約用 Qwen4-35B-A3B (NVFP4)。モデルカードで動作確認済みのエンジンがSGLangのみのためSGLangで動かす。
+  # 起動: docker compose --profile qwen4 up -d qwen4
+  # task_runner から使うには .env で SUMMARY_SERVER_URL=http://localhost:8003/v1 とする。
+  # 重みは約47GB。vllm（Qwen3.6, gpu-memory-utilization 0.5）とはメモリが足りないため同時に起動しないこと。
+  qwen4:
+    # Qwen4対応のSGLang（arm64版あり）
+    image: lmsysorg/sglang:qwen4
+    container_name: sglang-qwen4
+    restart: unless-stopped
+    profiles: ["qwen4"]
+
+    gpus: all
+    ipc: host
+    shm_size: "16gb"
+    ulimits:
+      memlock: -1
+      stack: 67108864
+
+    ports:
+      - "8003:8000"
+
+    volumes:
+      # JITカーネル等のキャッシュ（再起動を速くする）
+      - sglang_cache:/root/.cache
+      - ~/.cache/huggingface:/root/.cache/huggingface
+
+    environment:
+      HF_HOME: /root/.cache/huggingface
+      HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN}
+      # DGX Spark (GB10 / SM121) 向けにカーネルをビルドする
+      TORCH_CUDA_ARCH_LIST: "12.1a"
+      FLASHINFER_CUDA_ARCH_LIST: "12.1a"
+      CUTE_DSL_ARCH: sm_121a
+
+    entrypoint: ["python3", "-m", "sglang.launch_server"]
+    command:
+      - --model-path
+      - RadixArk/Qwen4-35B-A3B-NVFP4
+      # Qwen4Tokenizer がチェックポイント同梱のため必要
+      - --trust-remote-code
+      - --tp-size
+      - "1"
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+
+      # 要約用途なので64Kに制限（モデルは最大1Mトークン）
+      - --context-length
+      - "65536"
+      - --max-running-requests
+      - "4"
+      # 重み約47GB + KVキャッシュ。plamo-translate(0.30)と同居できるよう、
+      # SGLang cookbook の DGX Spark 推奨値 0.65 より下げている
+      - --mem-fraction-static
+      - "0.55"
+      # PLE n-gram埋め込みをGPUメモリ上に置く（cookbook の NVFP4 + DGX Spark 推奨）
+      - --no-ple-offload-embedding
+
+      # Qwen4 のアテンション関連（モデルカード・cookbook 推奨）
+      - --qsa-indexer-dtype
+      - fp8_e4m3
+      - --linear-attn-prefill-backend
+      - flashinfer
+      - --linear-attn-decode-backend
+      - flashinfer
+      - --mamba-ssm-dtype
+      - bfloat16
+
+      # Qwen reasoning / tool calling
+      - --reasoning-parser
+      - qwen4
+      - --tool-call-parser
+      - qwen4
+
+      # MTP投機的デコード（チェックポイント同梱のBF16 MTP層を使用。モデルカードの設定）
+      - --speculative-algorithm
+      - NEXTN
+      - --speculative-num-steps
+      - "3"
+      - --speculative-eagle-topk
+      - "1"
+      - --speculative-num-draft-tokens
+      - "4"
+
   task_runner:
     build:
       context: ./task_runner
@@ -236,3 +321,4 @@ networks:
 volumes:
   huggingface_cache:
   vllm_cache:
+  sglang_cache:
