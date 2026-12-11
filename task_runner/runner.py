@@ -39,7 +39,7 @@ _DEFAULT_CONCURRENCY = '4' if TRANSLATE_PROTOCOL == 'plamo-translate' else '1'
 TRANSLATE_CONCURRENCY = max(1, int(os.getenv('TRANSLATE_CONCURRENCY') or _DEFAULT_CONCURRENCY))
 
 # あらすじ生成用のOpenAI API互換サーバー
-SUMMARY_SERVER_URL = os.getenv('SUMMARY_SERVER_URL', 'http://localhost:8002/v1')
+SUMMARY_SERVER_URL = os.getenv('SUMMARY_SERVER_URL', 'http://localhost:8003/v1')
 SUMMARY_MODEL = os.getenv('SUMMARY_MODEL') or None  # 未指定時はサーバーの先頭のモデルを使う
 SUMMARY_MAX_INPUT_CHARS = int(os.getenv('SUMMARY_MAX_INPUT_CHARS') or '30000')  # 要約に渡す本文の最大文字数
 

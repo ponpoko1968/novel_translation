@@ -1,62 +1,4 @@
 services:
-  translation_server:
-    build:
-      context: ./translation_server
-      dockerfile: Dockerfile.vllm
-    ports:
-      - "8000:8000"
-    environment:
-      - TZ=Asia/Tokyo
-      - TRANSLATION_MODEL=${TRANSLATION_MODEL:-plamo}
-      - TRANSLATION_MODEL_NAME=${TRANSLATION_MODEL_NAME:-}
-    volumes:
-      - huggingface_cache:/root/.cache/huggingface
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-    profiles: ["translation_server"]
-    networks:
-      - app_network
-
-  gemma4:
-    image: vllm/vllm-openai:gemma4-cu130
-    ipc: host
-    shm_size: 16g
-    ports:
-      - "8001:8001"
-    env_file:
-      - .env
-    volumes:
-      - vllm_cache:/root/.cache/vllm
-      - huggingface_cache:/root/.cache/huggingface
-    command:
-      - --model
-      - google/gemma-4-E4B-it
-      - --tensor-parallel-size
-      - "1"
-      - --max-model-len
-      - "32768"
-      - --gpu-memory-utilization
-      - "0.30"
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8001"
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-    profiles: ["translate-gemma"]
-    networks:
-      - app_network
-
   plamo-translate:
     # Responses APIの chat_template_kwargs が必要なため v0.28.0 以降を使う
     image: vllm/vllm-openai:v0.28.0
@@ -149,73 +91,17 @@ services:
     networks:
       - app_network
 
-  vllm:
-    image: vllm/vllm-openai:v0.28.0
-    container_name: vllm-qwen36
-    restart: unless-stopped
-
-    gpus: all
-    ipc: host
-    shm_size: "16gb"
-
-    ports:
-      - "8002:8000"
-
-    volumes:
-      - ~/.cache/huggingface:/root/.cache/huggingface
-
-    environment:
-      HF_HOME: /root/.cache/huggingface
-      HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN}
-
-    command:
-      - nvidia/Qwen3.6-35B-A3B-NVFP4
-      #- ReadyArt/Melody1437-27B
-      - --host
-      - "0.0.0.0"
-      - --port
-      - "8000"
-
-      - --trust-remote-code
-
-      # Qwen reasoning
-      - --reasoning-parser
-      - qwen3
-
-      # Agent/tool calling
-      - --enable-auto-tool-choice
-      - --tool-call-parser
-      - qwen3_coder
-
-      # DGX Spark tuning
-      - --kv-cache-dtype
-      - fp8
-      - --gpu-memory-utilization
-      - "0.5"
-
-      # 最初は64Kに制限
-      - --max-model-len
-      - "65536"
-
-      - --max-num-seqs
-      - "8"
-      - --max-num-batched-tokens
-      - "8192"
-
-      # MTP投機的デコード（チェックポイント同梱のMTPヘッドを使用）
-      - --speculative-config
-      - '{"method":"mtp","num_speculative_tokens":2}'
-
   # 要約用 Qwen4-35B-A3B (NVFP4)。モデルカードで動作確認済みのエンジンがSGLangのみのためSGLangで動かす。
-  # 起動: docker compose --profile qwen4 up -d qwen4
+  # 起動: docker compose up -d summary-llm
   # task_runner から使うには .env で SUMMARY_SERVER_URL=http://localhost:8003/v1 とする。
-  # 重みは約47GB。vllm（Qwen3.6, gpu-memory-utilization 0.5）とはメモリが足りないため同時に起動しないこと。
-  qwen4:
+  # 重みは約47GB。--mem-fraction-static は起動時の空きメモリに対する割合なので、
+  # plamo-translate より先に起動すること（後から起動するとメモリ不足で起動に失敗する）。
+  summary-llm:
     # Qwen4対応のSGLang（arm64版あり）
     image: lmsysorg/sglang:qwen4
-    container_name: sglang-qwen4
+    container_name: summary-llm
     restart: unless-stopped
-    profiles: ["qwen4"]
+    profiles: ["summary-llm"]
 
     gpus: all
     ipc: host
@@ -301,7 +187,7 @@ services:
       - TRANSLATE_SERVER_HOST=${TRANSLATE_SERVER_HOST:-localhost:8000}
       - COMPOSE_PROFILES=${COMPOSE_PROFILES:-translation_server}
       - TRANSLATE_CONCURRENCY=${TRANSLATE_CONCURRENCY:-}
-      - SUMMARY_SERVER_URL=${SUMMARY_SERVER_URL:-http://localhost:8002/v1}
+      - SUMMARY_SERVER_URL=${SUMMARY_SERVER_URL:-http://localhost:8003/v1}
       - SUMMARY_MODEL=${SUMMARY_MODEL:-}
       - TZ=Asia/Tokyo
     volumes:
@@ -314,6 +200,5 @@ networks:
     driver: bridge
 
 volumes:
-  huggingface_cache:
   vllm_cache:
   sglang_cache:
