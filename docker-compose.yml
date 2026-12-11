@@ -119,7 +119,6 @@ services:
       - PORT=5000
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
-      - MAIL=${MAIL}
       - TZ=${TZ:-Asia/Tokyo}
       - TASK_PAGE_SIZE=${TASK_PAGE_SIZE:-20}
     volumes:
@@ -305,13 +304,9 @@ services:
       - SUMMARY_SERVER_URL=${SUMMARY_SERVER_URL:-http://localhost:8002/v1}
       - SUMMARY_MODEL=${SUMMARY_MODEL:-}
       - TZ=Asia/Tokyo
-      - MAIL=${MAIL}
-      - FROM=${FROM:-sender@example.com}
     volumes:
       - ./data:/app/data
       - ./nltk_data:/root/nltk_data
-      - ./api/.sender:/root/.sender
-      - ./api/fonts:/app/fonts:ro
     network_mode: host
 
 networks:

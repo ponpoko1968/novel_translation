@@ -1,10 +1,6 @@
 # API Dockerfile
 FROM python:3.13-slim
 
-WORKDIR /root
-RUN mkdir .sender
-COPY .sender .sender
-
 WORKDIR /app
 
 # システムの依存関係をインストール

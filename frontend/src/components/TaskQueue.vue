@@ -130,9 +130,6 @@
             更新日時: {{ formatDate(task.updated_at) }}
           </div>
           <div v-if="task.status === 200" style="margin-top: 0.5em; display: flex; gap: 0.5em;">
-            <v-btn @click="sendEpub(task.task_id)" color="primary" size="small">
-              EPUB送信
-            </v-btn>
             <v-btn @click="downloadEpub(task.task_id)" color="success" size="small">
               EPUBダウンロード
             </v-btn>
@@ -302,17 +299,6 @@ export default {
         this.fetchTasks();
       }
     },
-     async sendEpub(taskId) {
-      try {
-        this.loading = true;
-        await taskQueueApi.sendEpub(taskId);
-        alert('EPUB送信が完了しました');
-      } catch (err) {
-        alert('EPUB送信に失敗しました: ' + err.message);
-      } finally {
-        this.loading = false;
-      }
-    },
     async fetchTasks() {
       const seq = ++this.requestSeq;
       const params = { page: this.currentPage };
@@ -364,17 +350,6 @@ export default {
         this.selectedTaskIds = [];
       } catch (err) {
         this.showToastMessage('削除に失敗しました: ' + err.message, 'error');
-      } finally {
-        this.loading = false;
-      }
-    },
-    async sendEpub(taskId) {
-      try {
-        this.loading = true;
-        await taskQueueApi.sendEpub(taskId);
-        this.showToastMessage('EPUB送信が完了しました', 'success');
-      } catch (err) {
-        this.showToastMessage('EPUB送信に失敗しました: ' + err.message, 'error');
       } finally {
         this.loading = false;
       }

@@ -9,7 +9,6 @@ import uuid
 import coolname
 import tinydb
 import markdown
-import sender
 import tempfile
 import shutil
 import subprocess
@@ -43,9 +42,6 @@ if not DATABASE:
 
 # 環境変数からSQLiteファイルのパスを取得
 JSON_DATABASE = os.getenv('JSON_DATABASE_PATH', 'database.json')
-
-MAIL_TO = os.getenv('MAIL', None)
-MAIL_FROM = os.getenv('FROM', None)
 
 # タスク一覧の1ページあたりの件数（環境変数 TASK_PAGE_SIZE で変更可）
 try:
@@ -206,11 +202,6 @@ GET /download_epub/<task_id>
 GET /download_md/<task_id>
   翻訳結果をMarkdownファイルとしてダウンロードします。
 
-POST /send_epub/<task_id>
-  翻訳結果をePubに変換してKindleにメール送信します。
-  Response:
-    message
-
 POST /translate-text
   テキストを翻訳します（単発翻訳用）。
   Body (JSON):
@@ -309,23 +300,6 @@ def generate_epub(task_id: str, temp_dir: str, font_file: str = 'fonts/NotoSerif
     patch_epub_writing_mode(epub_path)
 
     return epub_path, title, author_name
-
-
-@app.route('/send_epub/<string:task_id>', methods=['POST'])
-def build_markdown(task_id):
-    temp_dir = tempfile.mkdtemp()
-    try:
-        epub_path, title, author_name = generate_epub(task_id, temp_dir)
-        sender.send_email(MAIL_TO, epub_path, MAIL_FROM)
-        return jsonify({"message": "ePub file created"}), 200
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 404
-    except Exception as e:
-        logging.error(f"Error generating ePub: {e}")
-        return jsonify({"error": str(e)}), 500
-    finally:
-        # テンポラリディレクトリごと削除
-        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 @app.route('/download_epub/<string:task_id>', methods=['GET'])

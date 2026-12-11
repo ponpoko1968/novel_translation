@@ -16,9 +16,6 @@ export default {
       data: { task_ids: taskIds }
     });
   },
-  sendEpub(taskId) {
-    return apiClient.post(`/send_epub/${taskId}`);
-  },
   downloadEpub(taskId) {
     const url = `${apiClient.defaults.baseURL}/download_epub/${taskId}`;
     window.open(url, '_blank');

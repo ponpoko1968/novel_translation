@@ -17,7 +17,6 @@ from nltk.tokenize.punkt import PunktTokenizer
 from readability import Document
 from bs4 import BeautifulSoup
 from openai import OpenAI
-import sender as sender_module
 
 nltk.download('punkt', quiet=True)
 nltk.download('punkt_tab', quiet=True)
@@ -46,10 +45,6 @@ SUMMARY_MAX_INPUT_CHARS = int(os.getenv('SUMMARY_MAX_INPUT_CHARS') or '30000')  
 
 # あらすじ生成に失敗したタスク（毎秒リトライし続けないよう記録しておく）
 _synopsis_failed_tasks: set[str] = set()
-
-# 翻訳完了後のメール送信先
-MAIL_TO = os.getenv('MAIL', None)
-MAIL_FROM = os.getenv('FROM', 'sender@example.com')
 
 # --- 生成 + 段階リトライのステージ設定 ---
 # plamo_rep: plamo-translate(vLLM)に渡す repetition_penalty。
@@ -569,13 +564,6 @@ def check_queue(database_path: str, tinydb_path: str):
                 conn.commit()
                 conn.close()
 
-                if MAIL_TO and len(MAIL_TO) > 0:
-                    try:
-                        from epub_builder import generate_and_send_epub
-                        generate_and_send_epub(task_id, database_path, tinydb_path, MAIL_TO, MAIL_FROM)
-                    except Exception as epub_err:
-                        logger.error(f"ePub生成・メール送信エラー: {epub_err}")
-
         except Exception as e:
             if conn is not None:
                 conn.close()
@@ -613,7 +601,6 @@ def main_loop(database_path: str, tinydb_path: str):
             if not servers_available():
                 sleep(HEALTH_RETRY_INTERVAL)
                 continue
-            _ = sender_module.get_credential()  # 認証情報の更新をチェック
             update_synopsis(database_path)  # あらすじ未設定のタスクを要約
             check_queue(database_path, tinydb_path)
     except KeyboardInterrupt:
@@ -651,7 +638,8 @@ def main():
         '%(asctime)s %(levelname)s %(name)s %(message)s')
     handler.setFormatter(formatter)
     logger.addHandler(handler)
-    # ルートロガーにも同じ書式を適用する（sender.py の basicConfig によるhttpx等のログにタイムスタンプを付ける）
+    # ルートロガーにも同じ書式を適用する（httpx等のログにタイムスタンプを付ける）
+    logging.basicConfig(level=logging.DEBUG)
     for root_handler in logging.getLogger().handlers:
         root_handler.setFormatter(formatter)
     # runnerのログがルートロガー経由で二重に出力されないようにする

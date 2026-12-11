@@ -11,28 +11,6 @@ servers:
 
 paths:
 
-  /send_epub/{task_id}:
-    post:
-      summary: ePub生成・送信
-      description: 翻訳済みタスクからePubファイルを生成してメール送信する
-      parameters:
-        - name: task_id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: タスクID
-      responses:
-        '200':
-          description: ePubファイル生成・送信成功
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-
   /read/{task_id}:
     get:
       summary: 翻訳結果表示

@@ -31,15 +31,6 @@
    ./init-db.sh
    ```
 
-1. Gmail APIの設定
-
-ePubファイルをKindleに送信するにはGmailの設定が必要です。
-詳細は[こちら](https://developers.google.com/workspace/gmail/api/auth/web-server?hl=ja)を参照。
-
-上記で作成した`client_secret.json`を`api/.sender/`に置いてください。
-
-client_
-
 1. 翻訳サーバー（localhost:8000）が起動していることを確認してください。
 
 翻訳サーバーの起動については[こちら](translation_server/Readme.md)を参照。

@@ -1,15 +1,11 @@
 # Task Runner Dockerfile
 FROM python:3.13-slim
 
-WORKDIR /root
-#RUN mkdir -p .sender
-#COPY .sender .sender
-
 WORKDIR /app
 
 # システムの依存関係をインストール
 RUN apt-get update && apt-get install -y \
-    sqlite3 pandoc \
+    sqlite3 \
     libxml2-dev \
     libxslt1-dev \
     && rm -rf /var/lib/apt/lists/*
