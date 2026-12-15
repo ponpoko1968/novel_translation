@@ -1,7 +1,8 @@
 import re
 import sqlite3
 import logging
-from time import sleep
+from time import sleep, monotonic
+from urllib.parse import urlparse
 from logging import getLogger
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
@@ -364,28 +365,57 @@ def test_connection():
 
 # サーバーが落ちているときにヘルスチェックを再試行する間隔（秒）
 HEALTH_RETRY_INTERVAL = float(os.getenv('HEALTH_RETRY_INTERVAL') or '10')
+# 外部プロバイダーのヘルスチェック間隔（秒）。メインループは毎秒ヘルスチェックするため、
+# 外部プロバイダーにはこの間隔でだけ問い合わせ、それ以外は直前の結果を使う
+EXTERNAL_HEALTH_CHECK_INTERVAL = float(os.getenv('EXTERNAL_HEALTH_CHECK_INTERVAL') or '60')
 # 直前のヘルスチェック結果（状態が変わったときだけログを出すために保持する）
 _last_server_health: Dict[str, bool] = {}
+# サーバー名→(確認した時刻, ヘルスチェック結果)
+_health_cache: Dict[str, Tuple[float, Tuple[bool, str]]] = {}
 
 
-def check_server_health() -> Dict[str, Tuple[bool, str]]:
-    """翻訳サーバーと要約サーバーのヘルスチェックを行い、サーバー名→(稼働中か, 状態の説明) を返す"""
-    health: Dict[str, Tuple[bool, str]] = {'翻訳サーバー': check_translate_server()}
+def is_external_url(url: str|None) -> bool:
+    """同じホスト上のサーバー（localhost）以外を外部プロバイダーとみなす"""
+    if not url:
+        return False
+    return urlparse(url).hostname not in ('localhost', '127.0.0.1', '::1')
+
+
+def _check_with_cache(name: str, external: bool, check, force: bool) -> Tuple[bool, str]:
+    """外部プロバイダーは EXTERNAL_HEALTH_CHECK_INTERVAL 秒ごとにだけ確認し、間は前回の結果を返す"""
+    now = monotonic()
+    cached = _health_cache.get(name)
+    if external and not force and cached and now - cached[0] < EXTERNAL_HEALTH_CHECK_INTERVAL:
+        return cached[1]
+    result = check()
+    _health_cache[name] = (now, result)
+    return result
+
+
+def check_server_health(force: bool = False) -> Dict[str, Tuple[bool, str]]:
+    """翻訳サーバーと要約サーバーのヘルスチェックを行い、サーバー名→(稼働中か, 状態の説明) を返す。
+    force=True なら外部プロバイダーも前回の結果を使わずに確認する"""
+    health: Dict[str, Tuple[bool, str]] = {
+        '翻訳サーバー': _check_with_cache('翻訳サーバー', is_external_url(TRANSLATE_API_URL),
+                                      check_translate_server, force)}
     if SUMMARY_SERVER_URL:
-        health['要約サーバー'] = check_summary_server()
+        health['要約サーバー'] = _check_with_cache('要約サーバー', is_external_url(SUMMARY_SERVER_URL),
+                                              check_summary_server, force)
     return health
 
 
-def servers_available() -> bool:
-    """翻訳サーバー・要約サーバーがすべて稼働中ならTrue。状態が変わったときだけログを出す"""
+def servers_available(force: bool = False) -> bool:
+    """翻訳サーバー・要約サーバーがすべて稼働中ならTrue。状態が変わったときだけログを出す。
+    処理の失敗がサーバー停止によるものかを判断するときは force=True で最新の状態を確認する"""
     logger = getLogger("runner")
-    health = check_server_health()
+    health = check_server_health(force)
     for name, (ok, detail) in health.items():
         if _last_server_health.get(name) != ok:
             if ok:
                 logger.info(f"{name}が稼働中です")
             else:
-                # 401/403はAPIキーの誤り、それ以外はサーバー停止やURLの誤りが考えられる
+                # サーバー停止やURLの誤りが考えられる（401/403ならAPIキーの誤り。
+                # ただし /models をキーなしで返すプロバイダーもあり、その場合キーの誤りはここでは検出できない）
                 logger.warning(f"{name}に接続できません（{detail}）。復旧するまでタスクの処理を保留します")
             _last_server_health[name] = ok
     return all(ok for ok, _ in health.values())
@@ -526,7 +556,7 @@ def update_synopsis(database_path: str):
         logger.info(f"Task {task_id} のあらすじを生成します")
         synopsis = generate_synopsis(content)
     except Exception as e:
-        if not servers_available():
+        if not servers_available(force=True):
             # サーバーが落ちた場合は復旧後に再試行する
             logger.warning(f"Task {task_id} のあらすじ生成を中断しました（サーバー停止）: {e}")
             return
@@ -634,7 +664,7 @@ def check_queue(database_path: str, tinydb_path: str):
             if conn is not None:
                 conn.close()
                 conn = None
-            if not servers_available():
+            if not servers_available(force=True):
                 # サーバーが落ちたことによる失敗はエラーにせず、処理待ちに戻して復旧後に再実行する
                 # （URL指定のタスクは取得済みの本文を保存しているため、再取得はしない）
                 logger.warning(f"サーバー停止のため Task {row[2]} を処理待ちに戻します: {e}")
@@ -715,6 +745,8 @@ def main():
                 + (f" model: {TRANSLATE_MODEL}" if TRANSLATE_PROTOCOL == 'openai' else ''))
     logger.info(f"Using summary server at: {SUMMARY_SERVER_URL}" + (f" model: {SUMMARY_MODEL}" if SUMMARY_MODEL else ''))
     logger.info(f"チャンク同時翻訳数: {TRANSLATE_CONCURRENCY}")
+    if is_external_url(TRANSLATE_API_URL) or is_external_url(SUMMARY_SERVER_URL):
+        logger.info(f"外部プロバイダーのヘルスチェック間隔: {EXTERNAL_HEALTH_CHECK_INTERVAL:g}秒")
     # 翻訳サーバーへの接続をテスト
     if not test_connection():
         logger.warning("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")

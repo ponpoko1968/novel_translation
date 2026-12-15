@@ -147,7 +147,7 @@ docker compose up -d
 
 ### 外部の LLM プロバイダーを使う
 
-翻訳・要約の一方または両方を、ローカルの LLM の代わりに外部の OpenAI API 互換プロバイダーで行えます。以下は Hugging Cloud（`https://api.router.hello.ai/v1`）で、翻訳に [plamo-3-translate](https://router.hello.ai/models/plamo-3-translate)、要約に [llm-jp-4.1-33b-thinking](https://router.hello.ai/models/llm-jp-4.1-33b-thinking) を使う設定です。`.env` に次を書きます。
+翻訳・要約の一方または両方を、ローカルの LLM の代わりに外部の OpenAI API 互換プロバイダーで行えます。以下は HelloCloud（`https://api.router.hello.ai/v1`）で、翻訳に [plamo-3-translate](https://router.hello.ai/models/plamo-3-translate)、要約に [llm-jp-4.1-33b-thinking](https://router.hello.ai/models/llm-jp-4.1-33b-thinking) を使う設定例です。`.env` に次を書きます。
 
 ```bash
 # APIキー（翻訳・要約の両方のリクエストに Bearer として付ける）
@@ -174,6 +174,7 @@ COMPOSE_PROFILES=
 | `TRANSLATE_USE_REPETITION_PENALTY` | `true` にすると、繰り返しの暴走を抑える `repetition_penalty` を送る。OpenAI API の標準外なので、受け付けるプロバイダーでのみ使う（既定 `false`） |
 | `SUMMARY_SERVER_URL` / `SUMMARY_MODEL` | 要約に使う API のベース URL とモデル名 |
 | `SUMMARY_REASONING_EFFORT` | 思考型モデルの `reasoning_effort`（`none` / `minimal` / `low` / `medium` / `high` / `xhigh`）。未指定なら、Qwen 系向けに `chat_template_kwargs` で thinking を無効にする |
+| `EXTERNAL_HEALTH_CHECK_INTERVAL` | 外部プロバイダー（URL のホストが localhost 以外）へのヘルスチェックの間隔（秒、既定 60）。task_runner は毎秒ヘルスチェックするが、外部プロバイダーにはこの間隔でだけ `/models` を問い合わせる。処理に失敗したときは、サーバー停止が原因かを判断するためにその場で確認する |
 
 設定を変えたら task_runner を起動し直します。
 
@@ -181,7 +182,7 @@ COMPOSE_PROFILES=
 docker compose up -d task_runner
 ```
 
-起動時のログに接続先とモデル名が出ます。API キーが誤っていると、「翻訳サーバーに接続できません（HTTP 401）」のような警告が出てタスクの処理が保留されます。
+起動時のログに接続先とモデル名が出ます。外部プロバイダーの稼働は `/models` HelloCloud の `/v1/models` は API キーがなくても応答するため、ヘルスチェックでは API キーの誤りはわかりません。キーが誤っていると、翻訳や要約のリクエストが 401 で失敗し、タスクはエラー（status 500）になります。ログに「翻訳APIエラー: Error code: 401」などが出ていないか確認してください。
 
 プロバイダーへの送信が 429（レート制限）や 5xx で失敗したときは、OpenAI SDK が間隔をあけて最大5回再試行します。外部プロバイダーでは本文がプロバイダーに送られ、トークン量に応じて料金がかかります。
 
@@ -265,5 +266,5 @@ docker compose build task_runner && docker compose up -d task_runner
 - **タスクが待機のまま進まない**: `docker compose logs task_runner` でサーバーに接続できないという警告が出ていないか確認してください。`plamo-translate` や `summary-llm` は起動直後のモデル読み込み中は応答しません。
 - **翻訳サーバーに接続できない**: ローカルの `plamo-translate` を使う場合は、`.env` が `TRANSLATE_SERVER_HOST=localhost:8099` になっていて、`TRANSLATE_API_URL` が空か、`COMPOSE_PROFILES` に `local-llm` か `plamo-translate` が入っているかを確認してください。
 - **要約サーバーに接続できない**: `SUMMARY_SERVER_URL` が実際に起動している要約サーバー（`summary-llm` なら `http://localhost:8003/v1`）を指しているか確認してください。
-- **外部プロバイダーに接続できない（HTTP 401 / 403）**: `.env` の `LLM_PROVIDER_API_KEY` を確認してください。`docker compose up -d task_runner` で起動し直さないと `.env` の変更は反映されません。
+- **外部プロバイダーを使うタスクがエラーになる（ログに `Error code: 401` / `403`）**: API キーの誤りです。`.env` の `LLM_PROVIDER_API_KEY` を確認してください。ヘルスチェックはキーを確かめないため、キーが誤っていても「稼働中」と表示されます。`docker compose up -d task_runner` で起動し直さないと `.env` の変更は反映されません。
 - **GPU メモリ不足で LLM が起動しない**: 同じ GPU を使う別のコンテナやプロセスが動いていないか、`docker ps` や `nvidia-smi` で確認してください。
