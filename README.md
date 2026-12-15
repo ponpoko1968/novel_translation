@@ -20,8 +20,8 @@ LLM（翻訳・要約）もコンテナ内の vLLM / SGLang で動かすため�
 
 | サービス | ポート | 役割 | 起動条件 |
 |----------|--------|------|----------|
-| `plamo-translate` | 8099 | 翻訳LLM。vLLM で `pfnet/plamo-3-translate-8b-NVFP4` を OpenAI 互換 API（Responses API）として提供 | profile `plamo-translate` |
-| `summary-llm` | 8003 | 要約LLM。SGLang で `RadixArk/Qwen4-35B-A3B-NVFP4` を提供（あらすじ・登場人物情報の生成） | profile `summary-llm` |
+| `plamo-translate` | 8099 | 翻訳LLM。vLLM で `pfnet/plamo-3-translate-8b-NVFP4` を OpenAI 互換 API（Responses API）として提供 | profile `local-llm` / `plamo-translate` |
+| `summary-llm` | 8003 | 要約LLM。SGLang で `RadixArk/Qwen4-35B-A3B-NVFP4` を提供（あらすじ・登場人物情報の生成） | profile `local-llm` / `summary-llm` |
 | `api` | 5001 (→5000) | Flask の REST API。タスク管理、EPUB / Markdown 生成（Pandoc） | 常に |
 | `frontend` | 3443 (HTTPS), 3000 (→HTTPSへリダイレクト) | Vue 3 + Vuetify の Web UI を Nginx で配信。`/api/` を API へプロキシ | 常に |
 | `task_runner` | — | SQLite のタスクキューを1秒ごとに確認し、本文を最大500トークンのチャンクに分けて翻訳サーバーへ送る。`network_mode: host` | 常に |
@@ -49,9 +49,8 @@ task_runner は起動時と処理前に翻訳サーバー・要約サーバー�
    # Hugging Face のアクセストークン（モデルのダウンロードに使用）
    HF_TOKEN=hf_xxxxxxxx
 
-   # task_runner はこの値が「plamo-translate」と完全一致するときに plamo-translate 用の通信を行う。
-   # カンマ区切りで他の profile を足すと一致しなくなるので、この値のままにする
-   COMPOSE_PROFILES=plamo-translate
+   # 起動するローカル LLM（後述の「ローカル LLM の起動の切り替え」を参照）
+   COMPOSE_PROFILES=local-llm
 
    # 翻訳サーバー（task_runner は network_mode: host なので localhost で届く）
    TRANSLATE_SERVER_HOST=localhost:8099
@@ -66,7 +65,7 @@ task_runner は起動時と処理前に翻訳サーバー・要約サーバー�
 
    | 変数 | 内容 | 既定値 |
    |------|------|--------|
-   | `TRANSLATE_CONCURRENCY` | チャンクの同時翻訳数（`plamo-translate` の `--max-num-seqs` と揃える） | plamo-translate 使用時 4 |
+   | `TRANSLATE_CONCURRENCY` | チャンクの同時翻訳数（`plamo-translate` の `--max-num-seqs` と揃える） | plamo-translate・外部プロバイダー使用時 4 |
    | `SUMMARY_MODEL` | 要約に使うモデル名 | サーバーの先頭のモデル |
    | `SUMMARY_MAX_INPUT_CHARS` | 要約に渡す本文の最大文字数 | 30000 |
    | `TASK_PAGE_SIZE` | タスク一覧の1ページあたりの件数 | 20 |
@@ -95,16 +94,24 @@ task_runner は起動時と処理前に翻訳サーバー・要約サーバー�
 
 ## 起動方法
 
-`.env` の `COMPOSE_PROFILES=plamo-translate` により、`docker compose up -d` で `plamo-translate` と本体（`api` / `frontend` / `task_runner`）が起動します。要約サーバーの `summary-llm` はサービス名を指定して起動します（サービス名を指定すれば、profile が有効でなくても起動します）。
-
-**`summary-llm` を先に起動し、応答するようになってから残りを起動してください**（理由は「メモリについて」を参照）。
-
 ```bash
-docker compose up -d summary-llm
-# 数分待って応答を確認する
-curl http://localhost:8003/v1/models
 docker compose up -d
 ```
+
+本体（`api` / `frontend` / `task_runner`）と、`.env` の `COMPOSE_PROFILES` で選んだローカル LLM が起動します。`local-llm` では、`summary-llm` のモデルの読み込みが終わって healthy になってから `plamo-translate` が起動するため、コマンドが終わるまで数分かかります（理由は「メモリについて」を参照）。
+
+### ローカル LLM の起動の切り替え
+
+翻訳・要約に外部の LLM プロバイダーを使う場合は、ローカルの LLM サービスを起動する必要はありません。`.env` の `COMPOSE_PROFILES` で切り替えます。
+
+| `COMPOSE_PROFILES` | 起動するローカル LLM | 翻訳 | 要約 |
+|--------------------|----------------------|------|------|
+| `local-llm` | `plamo-translate`, `summary-llm` | ローカル | ローカル |
+| `plamo-translate` | `plamo-translate` | ローカル | 外部プロバイダー |
+| `summary-llm` | `summary-llm` | 外部プロバイダー | ローカル |
+| （空） | なし | 外部プロバイダー | 外部プロバイダー |
+
+外部プロバイダー側の設定は「外部の LLM プロバイダーを使う」を参照してください。profile を変えて `docker compose up -d` しても、すでに動いているローカル LLM は止まりません。不要になったものは `docker compose stop plamo-translate summary-llm` で止めてください。
 
 初回はイメージとモデルのダウンロードに時間がかかります。モデルは `~/.cache/huggingface` に保存され、vLLM / SGLang のコンパイル結果は named volume（`vllm_cache`, `sglang_cache`）にキャッシュされるため、2回目以降は速く起動します。
 
@@ -129,16 +136,56 @@ task_runner のログに「翻訳サーバーが稼働中です」「要約サ�
 
 GPU メモリは CPU と共有の 128GB です。`plamo-translate`（`--gpu-memory-utilization 0.30`）と `summary-llm`（`--mem-fraction-static 0.55`）を同時に動かす設定になっています。
 
-SGLang の `--mem-fraction-static` は、起動時点で**空いているメモリ**に対する割合として扱われます。`plamo-translate`（約37GB）が先に動いていると、`summary-llm` に割り当てられる量がウェイト（約45GB）より小さくなり、`Not enough GPU memory for hybrid (mamba/linear-attention) state cache` で起動に失敗します。`summary-llm` だけを起動し直すときも、いったん `plamo-translate` を止めてから次の順で起動してください。
+SGLang の `--mem-fraction-static` は、起動時点で**空いているメモリ**に対する割合として扱われます。`plamo-translate`（約37GB）が先に動いていると、`summary-llm` に割り当てられる量がウェイト（約45GB）より小さくなり、`Not enough GPU memory for hybrid (mamba/linear-attention) state cache` で起動に失敗します。`docker compose up -d` では `plamo-translate` の `depends_on` によってこの順序が守られます。ただし、`plamo-translate` が動いたまま `summary-llm` だけを作り直す（設定を変えて `up -d` するなど）と失敗するので、そのときは両方を止めてから起動してください。
 
 ```bash
 docker compose stop plamo-translate summary-llm
-docker compose up -d summary-llm
-# curl http://localhost:8003/v1/models が応答してから
-docker compose up -d plamo-translate
+docker compose up -d
 ```
 
 モデルのファイルを読み込んだ直後などはページキャッシュが大きくなり、空きメモリが減ります。それでも足りない場合は `sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'` でキャッシュを捨ててから起動してください。
+
+### 外部の LLM プロバイダーを使う
+
+翻訳・要約の一方または両方を、ローカルの LLM の代わりに外部の OpenAI API 互換プロバイダーで行えます。以下は Hugging Cloud（`https://api.router.hello.ai/v1`）で、翻訳に [plamo-3-translate](https://router.hello.ai/models/plamo-3-translate)、要約に [llm-jp-4.1-33b-thinking](https://router.hello.ai/models/llm-jp-4.1-33b-thinking) を使う設定です。`.env` に次を書きます。
+
+```bash
+# APIキー（翻訳・要約の両方のリクエストに Bearer として付ける）
+LLM_PROVIDER_API_KEY=hello_xxxxxxxx
+
+# 翻訳
+TRANSLATE_API_URL=https://api.router.hello.ai/v1
+TRANSLATE_MODEL=plamo-3-translate
+
+# 要約
+SUMMARY_SERVER_URL=https://api.router.hello.ai/v1
+SUMMARY_MODEL=llm-jp-4.1-33b-thinking
+SUMMARY_REASONING_EFFORT=low
+
+# ローカルの LLM サービスを起動しない（「ローカル LLM の起動の切り替え」を参照）
+COMPOSE_PROFILES=
+```
+
+| 変数 | 内容 |
+|------|------|
+| `LLM_PROVIDER_API_KEY` | プロバイダーの API キー |
+| `TRANSLATE_API_URL` | 翻訳に使う API のベース URL。指定すると `/chat/completions` で翻訳し、`TRANSLATE_SERVER_HOST` は使われなくなる |
+| `TRANSLATE_MODEL` | 翻訳モデル名（既定 `plamo-3-translate`）。原文・訳文の言語と用語集は `chat_template_kwargs` で渡す |
+| `TRANSLATE_USE_REPETITION_PENALTY` | `true` にすると、繰り返しの暴走を抑える `repetition_penalty` を送る。OpenAI API の標準外なので、受け付けるプロバイダーでのみ使う（既定 `false`） |
+| `SUMMARY_SERVER_URL` / `SUMMARY_MODEL` | 要約に使う API のベース URL とモデル名 |
+| `SUMMARY_REASONING_EFFORT` | 思考型モデルの `reasoning_effort`（`none` / `minimal` / `low` / `medium` / `high` / `xhigh`）。未指定なら、Qwen 系向けに `chat_template_kwargs` で thinking を無効にする |
+
+設定を変えたら task_runner を起動し直します。
+
+```bash
+docker compose up -d task_runner
+```
+
+起動時のログに接続先とモデル名が出ます。API キーが誤っていると、「翻訳サーバーに接続できません（HTTP 401）」のような警告が出てタスクの処理が保留されます。
+
+プロバイダーへの送信が 429（レート制限）や 5xx で失敗したときは、OpenAI SDK が間隔をあけて最大5回再試行します。外部プロバイダーでは本文がプロバイダーに送られ、トークン量に応じて料金がかかります。
+
+翻訳だけ、または要約だけを外部プロバイダーにすることもできます。その場合は `COMPOSE_PROFILES` を、ローカルで使う側の LLM（`plamo-translate` または `summary-llm`）にしてください。
 
 ## 使い方
 
@@ -216,6 +263,7 @@ docker compose build task_runner && docker compose up -d task_runner
 ## トラブルシューティング
 
 - **タスクが待機のまま進まない**: `docker compose logs task_runner` でサーバーに接続できないという警告が出ていないか確認してください。`plamo-translate` や `summary-llm` は起動直後のモデル読み込み中は応答しません。
-- **翻訳サーバーに接続できない**: `.env` が `TRANSLATE_SERVER_HOST=localhost:8099` と `COMPOSE_PROFILES=plamo-translate` になっているか確認してください。task_runner は `COMPOSE_PROFILES` が `plamo-translate` と完全一致するときだけ Responses API を使います。
+- **翻訳サーバーに接続できない**: ローカルの `plamo-translate` を使う場合は、`.env` が `TRANSLATE_SERVER_HOST=localhost:8099` になっていて、`TRANSLATE_API_URL` が空か、`COMPOSE_PROFILES` に `local-llm` か `plamo-translate` が入っているかを確認してください。
 - **要約サーバーに接続できない**: `SUMMARY_SERVER_URL` が実際に起動している要約サーバー（`summary-llm` なら `http://localhost:8003/v1`）を指しているか確認してください。
+- **外部プロバイダーに接続できない（HTTP 401 / 403）**: `.env` の `LLM_PROVIDER_API_KEY` を確認してください。`docker compose up -d task_runner` で起動し直さないと `.env` の変更は反映されません。
 - **GPU メモリ不足で LLM が起動しない**: 同じ GPU を使う別のコンテナやプロセスが動いていないか、`docker ps` や `nvidia-smi` で確認してください。

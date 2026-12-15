@@ -1,3 +1,9 @@
+# ローカルで動かすLLM（plamo-translate, summary-llm）は profile で起動を切り替える。
+#   local-llm       : 両方起動する（翻訳・要約ともローカル）
+#   plamo-translate : 翻訳LLMだけ起動する（要約は外部プロバイダー）
+#   summary-llm     : 要約LLMだけ起動する（翻訳は外部プロバイダー）
+#   （指定なし）     : どちらも起動しない（翻訳・要約とも外部プロバイダー）
+# .env の COMPOSE_PROFILES で指定する。
 services:
   plamo-translate:
     # Responses APIの chat_template_kwargs が必要なため v0.28.0 以降を使う
@@ -48,7 +54,13 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    profiles: ["plamo-translate"]
+    profiles: ["local-llm", "plamo-translate"]
+    # summary-llm は起動時の空きメモリを基準にメモリを確保するため、summary-llm の準備ができてから起動する
+    # （summary-llm を起動しない構成では待たない）
+    depends_on:
+      summary-llm:
+        condition: service_healthy
+        required: false
 
 
   api:
@@ -92,16 +104,24 @@ services:
       - app_network
 
   # 要約用 Qwen4-35B-A3B (NVFP4)。モデルカードで動作確認済みのエンジンがSGLangのみのためSGLangで動かす。
-  # 起動: docker compose up -d summary-llm
   # task_runner から使うには .env で SUMMARY_SERVER_URL=http://localhost:8003/v1 とする。
   # 重みは約47GB。--mem-fraction-static は起動時の空きメモリに対する割合なので、
-  # plamo-translate より先に起動すること（後から起動するとメモリ不足で起動に失敗する）。
+  # plamo-translate より先に起動する必要がある（plamo-translate の depends_on で順序を保証している）。
+  # summary-llm だけを作り直すときは、先に plamo-translate を止めること。
   summary-llm:
     # Qwen4対応のSGLang（arm64版あり）
     image: lmsysorg/sglang:qwen4
     container_name: summary-llm
     restart: unless-stopped
-    profiles: ["summary-llm"]
+    profiles: ["local-llm", "summary-llm"]
+    # モデルの読み込み（数分）が終わってAPIが応答したら healthy になる
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/v1/models"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15m
+      start_interval: 10s
 
     gpus: all
     ipc: host
@@ -185,10 +205,15 @@ services:
       - DATABASE_PATH=/app/data/database.db
       - JSON_DATABASE_PATH=/app/data/database.json
       - TRANSLATE_SERVER_HOST=${TRANSLATE_SERVER_HOST:-localhost:8000}
-      - COMPOSE_PROFILES=${COMPOSE_PROFILES:-translation_server}
       - TRANSLATE_CONCURRENCY=${TRANSLATE_CONCURRENCY:-}
       - SUMMARY_SERVER_URL=${SUMMARY_SERVER_URL:-http://localhost:8003/v1}
       - SUMMARY_MODEL=${SUMMARY_MODEL:-}
+      - SUMMARY_REASONING_EFFORT=${SUMMARY_REASONING_EFFORT:-}
+      # 外部のLLMプロバイダー（OpenAI API互換）を使う場合の設定
+      - LLM_PROVIDER_API_KEY=${LLM_PROVIDER_API_KEY:-}
+      - TRANSLATE_API_URL=${TRANSLATE_API_URL:-}
+      - TRANSLATE_MODEL=${TRANSLATE_MODEL:-}
+      - TRANSLATE_USE_REPETITION_PENALTY=${TRANSLATE_USE_REPETITION_PENALTY:-}
       - TZ=Asia/Tokyo
     volumes:
       - ./data:/app/data

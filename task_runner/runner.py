@@ -16,6 +16,7 @@ from nltk.tokenize import word_tokenize
 from nltk.tokenize.punkt import PunktTokenizer
 from readability import Document
 from bs4 import BeautifulSoup
+import openai
 from openai import OpenAI
 
 nltk.download('punkt', quiet=True)
@@ -27,21 +28,36 @@ _punkt_tokenizer = PunktTokenizer('english')
 # 段落の区切り（空白文字だけの行も空行として扱う）
 PARAGRAPH_SEPARATOR = re.compile(r'\r?\n(?:[ \t]*\r?\n)+')
 
-# 環境変数から翻訳サーバーのホストを取得
+# 外部のLLMプロバイダー（OpenAI API互換）のAPIキー。翻訳・要約の両方のリクエストに付ける
+# （ローカルのvLLM・SGLangはキーを検証しないため、付けても影響はない）
+LLM_PROVIDER_API_KEY = os.getenv('LLM_PROVIDER_API_KEY') or None
+
+# 翻訳に使うOpenAI API互換サーバーのURL（例: https://api.router.hello.ai/v1）。
+# 指定するとchat completions APIで翻訳する。未指定ならローカルの plamo-translate サービスを使う
+TRANSLATE_API_URL = (os.getenv('TRANSLATE_API_URL') or '').rstrip('/') or None
+TRANSLATE_MODEL = os.getenv('TRANSLATE_MODEL') or 'plamo-3-translate'
+# repetition_penalty はOpenAI APIの標準パラメータではないため、受け付けるプロバイダーでのみ送る
+TRANSLATE_USE_REPETITION_PENALTY = (os.getenv('TRANSLATE_USE_REPETITION_PENALTY') or '').lower() in ('1', 'true', 'yes')
+
+# 環境変数から翻訳サーバーのホストを取得（ローカルの plamo-translate を使う場合）
 TRANSLATE_SERVER_HOST = os.getenv('TRANSLATE_SERVER_HOST', 'localhost:8000')
-TRANSLATE_PROTOCOL = os.getenv('COMPOSE_PROFILES','translation_server')  # 'openai' or 'translation_server'
+# 'openai': 外部プロバイダー（chat completions）、'plamo-translate': ローカルの plamo-translate サービス（vLLM, Responses API）
+TRANSLATE_PROTOCOL = 'openai' if TRANSLATE_API_URL else 'plamo-translate'
 
 MAX_TOKENS = 500 # チャンクの最大トークン数（モデルのコンテキストサイズに合わせて調整）
 
 # チャンクの同時翻訳数（vLLM系はサーバー側でバッチ処理できるため並列化する）
 # サーバー側の --max-num-seqs 以上にしても待たされるだけなので揃えておく
-_DEFAULT_CONCURRENCY = '4' if TRANSLATE_PROTOCOL == 'plamo-translate' else '1'
-TRANSLATE_CONCURRENCY = max(1, int(os.getenv('TRANSLATE_CONCURRENCY') or _DEFAULT_CONCURRENCY))
+TRANSLATE_CONCURRENCY = max(1, int(os.getenv('TRANSLATE_CONCURRENCY') or '4'))
 
 # あらすじ生成用のOpenAI API互換サーバー
 SUMMARY_SERVER_URL = os.getenv('SUMMARY_SERVER_URL', 'http://localhost:8003/v1')
 SUMMARY_MODEL = os.getenv('SUMMARY_MODEL') or None  # 未指定時はサーバーの先頭のモデルを使う
 SUMMARY_MAX_INPUT_CHARS = int(os.getenv('SUMMARY_MAX_INPUT_CHARS') or '30000')  # 要約に渡す本文の最大文字数
+# 思考型モデルに渡す reasoning_effort（none/minimal/low/medium/high/xhigh）。
+# 指定すると chat_template_kwargs による thinking の無効化（Qwen系向け）の代わりにこちらを送る
+SUMMARY_REASONING_EFFORT = os.getenv('SUMMARY_REASONING_EFFORT') or None
+SUMMARY_API_KEY = LLM_PROVIDER_API_KEY or os.getenv('SUMMARY_API_KEY') or 'dummy'
 
 # あらすじ生成に失敗したタスク（毎秒リトライし続けないよう記録しておく）
 _synopsis_failed_tasks: set[str] = set()
@@ -255,41 +271,95 @@ def translate_chunk_with_retry(database_path: str, chunk_text: str,
                 return last_translation, None
             logger.warning(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
 
-        else:   
-            response = httpx.post(
-                f'http://{TRANSLATE_SERVER_HOST}/translate-text',
-                json={
-                    "text": chunk_text,
-                    "temp": stage["temp"],
-                    "top_p": stage["top_p"],
-                    "rep": stage["rep"],
-                    "rep_ctx": stage["rep_ctx"],
-                },
-                timeout=1200.0,
-            )
-            last_translation = response.json()["translation"]
+        elif TRANSLATE_PROTOCOL == 'openai':
+            extra_body: Dict[str, Any] = {"chat_template_kwargs": chat_template_kwargs}
+            if TRANSLATE_USE_REPETITION_PENALTY:
+                extra_body["repetition_penalty"] = stage["plamo_rep"]
+            try:
+                completion = translate_client().chat.completions.create(
+                    model=TRANSLATE_MODEL,
+                    messages=[{"role": "user", "content": chunk_text}],
+                    temperature=stage["temp"],
+                    max_tokens=PLAMO_MAX_OUTPUT_TOKENS,
+                    extra_body=extra_body,
+                )
+            except openai.APIError as e:
+                logger.error(f"翻訳APIエラー: {e}")
+                return last_translation, {"Error": f"翻訳APIエラー: {e}"}
+            choice = completion.choices[0]
+            last_translation = choice.message.content or ""
+            incomplete = choice.finish_reason == "length"
+            if incomplete:
+                # 出力上限まで生成した＝繰り返しの暴走とみなし、温度を下げて再試行する
+                logger.warning(f"出力が上限に達しました ステージ{i}, リトライ: 末尾={last_translation[-50:]!r}")
+                continue
             bad, metrics = detect_repetition(last_translation)
             if not bad:
                 return last_translation, None
-            logger.info(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+            logger.warning(f"繰り返し検知 ステージ{i}, リトライ: {metrics}")
+
     if incomplete:
         logger.error(f"全ステージで出力が上限に達しました: {chunk_text[:100]!r}")
         return last_translation, {"Error": "Incomplete response from translation server"}
     return last_translation, None  # 全段階NGでも最後の結果を返す
 
 
+_translate_client: OpenAI|None = None
+
+
+def translate_client() -> OpenAI:
+    """外部プロバイダーで翻訳するためのクライアント（スレッド間で共有する）"""
+    global _translate_client
+    if _translate_client is None:
+        # 429や5xxはSDKが指数バックオフで再試行する
+        _translate_client = OpenAI(base_url=TRANSLATE_API_URL, api_key=LLM_PROVIDER_API_KEY or 'dummy',
+                                   timeout=600.0, max_retries=5)
+    return _translate_client
+
+
+def _auth_headers(api_key: str|None) -> Dict[str, str]:
+    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+
+def translate_server_url() -> str:
+    """ログ表示用の翻訳サーバーのURL"""
+    return TRANSLATE_API_URL or f'http://{TRANSLATE_SERVER_HOST}'
+
+
+def check_translate_server() -> Tuple[bool, str]:
+    """翻訳サーバーが使えるかを調べ、(稼働中か, 状態の説明) を返す"""
+    try:
+        if TRANSLATE_PROTOCOL == 'openai':
+            # OpenAI API互換なのでモデル一覧の取得で稼働とAPIキーを確認する
+            response = httpx.get(f'{TRANSLATE_API_URL}/models',
+                                 headers=_auth_headers(LLM_PROVIDER_API_KEY), timeout=10.0)
+        else:
+            response = httpx.get(f'http://{TRANSLATE_SERVER_HOST}/health', timeout=5.0)
+    except httpx.HTTPError as e:
+        return False, f'{e.__class__.__name__}: {e}'
+    return response.status_code == 200, f'HTTP {response.status_code}'
+
+
+def check_summary_server() -> Tuple[bool, str]:
+    """要約サーバーが使えるかを調べ、(稼働中か, 状態の説明) を返す"""
+    try:
+        # OpenAI API互換サーバーなのでモデル一覧の取得で稼働を確認する
+        response = httpx.get(f'{SUMMARY_SERVER_URL.rstrip("/")}/models',
+                             headers=_auth_headers(SUMMARY_API_KEY), timeout=10.0)
+    except httpx.HTTPError as e:
+        return False, f'{e.__class__.__name__}: {e}'
+    return response.status_code == 200, f'HTTP {response.status_code}'
+
+
 def test_connection():
     """翻訳サーバーへの接続をテストする"""
     logger = getLogger("runner")
-    try:
-        test_url = f'http://{TRANSLATE_SERVER_HOST}/health'
-        logger.info(f"Testing connection to {test_url}")
-        response = httpx.get(test_url, timeout=10.0)
-        logger.info(f"Connection test successful: {response.status_code}")
-        return True
-    except Exception as e:
-        logger.error(f"Connection test failed: {e}")
-        return False
+    ok, detail = check_translate_server()
+    if ok:
+        logger.info(f"Connection test successful: {translate_server_url()}")
+    else:
+        logger.error(f"Connection test failed: {translate_server_url()} ({detail})")
+    return ok
 
 
 # サーバーが落ちているときにヘルスチェックを再試行する間隔（秒）
@@ -298,23 +368,11 @@ HEALTH_RETRY_INTERVAL = float(os.getenv('HEALTH_RETRY_INTERVAL') or '10')
 _last_server_health: Dict[str, bool] = {}
 
 
-def check_server_health() -> Dict[str, bool]:
-    """翻訳サーバーと要約サーバーのヘルスチェックを行い、サーバー名→稼働中かを返す"""
-    health: Dict[str, bool] = {}
-    try:
-        response = httpx.get(f'http://{TRANSLATE_SERVER_HOST}/health', timeout=5.0)
-        health['翻訳サーバー'] = response.status_code == 200
-    except httpx.HTTPError:
-        health['翻訳サーバー'] = False
+def check_server_health() -> Dict[str, Tuple[bool, str]]:
+    """翻訳サーバーと要約サーバーのヘルスチェックを行い、サーバー名→(稼働中か, 状態の説明) を返す"""
+    health: Dict[str, Tuple[bool, str]] = {'翻訳サーバー': check_translate_server()}
     if SUMMARY_SERVER_URL:
-        try:
-            # OpenAI API互換サーバーなのでモデル一覧の取得で稼働を確認する
-            response = httpx.get(f'{SUMMARY_SERVER_URL.rstrip("/")}/models',
-                                 headers={"Authorization": f"Bearer {os.getenv('SUMMARY_API_KEY', 'dummy')}"},
-                                 timeout=5.0)
-            health['要約サーバー'] = response.status_code == 200
-        except httpx.HTTPError:
-            health['要約サーバー'] = False
+        health['要約サーバー'] = check_summary_server()
     return health
 
 
@@ -322,14 +380,15 @@ def servers_available() -> bool:
     """翻訳サーバー・要約サーバーがすべて稼働中ならTrue。状態が変わったときだけログを出す"""
     logger = getLogger("runner")
     health = check_server_health()
-    for name, ok in health.items():
+    for name, (ok, detail) in health.items():
         if _last_server_health.get(name) != ok:
             if ok:
                 logger.info(f"{name}が稼働中です")
             else:
-                logger.warning(f"{name}に接続できません。復旧するまでタスクの処理を保留します")
+                # 401/403はAPIキーの誤り、それ以外はサーバー停止やURLの誤りが考えられる
+                logger.warning(f"{name}に接続できません（{detail}）。復旧するまでタスクの処理を保留します")
             _last_server_health[name] = ok
-    return all(health.values())
+    return all(ok for ok, _ in health.values())
 
 
 def translate_chunks(database_path: str, chunks: List[List[str]], page_title: str|None,
@@ -337,8 +396,6 @@ def translate_chunks(database_path: str, chunks: List[List[str]], page_title: st
     """チャンクを TRANSLATE_CONCURRENCY 並列で翻訳し、完了するたびに進捗をyieldする。
     結果は元のチャンク順で返す。"""
     logger = getLogger("runner")
-    if glossary and TRANSLATE_PROTOCOL != 'plamo-translate':
-        logger.warning(f"用語集は plamo-translate でのみ使用できます（{len(glossary)}件を無視します）")
     total = len(chunks)
     texts = ['\n\n'.join(group) for group in chunks]
     segments: List[Dict[str, Any]|None] = [None] * total
@@ -426,9 +483,14 @@ def retrieve_from_url(url: str) -> tuple[str|None, str|None]:
 def generate_synopsis(text: str) -> str:
     """OpenAI API互換サーバーで本文の要約（400字前後の日本語）を生成する"""
     client = OpenAI(base_url=SUMMARY_SERVER_URL,
-                    api_key=os.getenv('SUMMARY_API_KEY', 'dummy'),
-                    timeout=600.0)
+                    api_key=SUMMARY_API_KEY,
+                    timeout=600.0, max_retries=5)
     model = SUMMARY_MODEL or client.models.list().data[0].id
+    if SUMMARY_REASONING_EFFORT:
+        thinking_args: Dict[str, Any] = {"reasoning_effort": SUMMARY_REASONING_EFFORT}
+    else:
+        # 要約に思考過程は不要なので、Qwen系のthinkingを無効化して応答を速くする
+        thinking_args = {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
     response = client.chat.completions.create(
         model=model,
         messages=[
@@ -438,10 +500,14 @@ def generate_synopsis(text: str) -> str:
             {"role": "user", "content": text[:SUMMARY_MAX_INPUT_CHARS]},
         ],
         temperature=0.3,
-        # 要約に思考過程は不要なので、Qwen3系のthinkingを無効化して応答を速くする
-        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+        **thinking_args,
     )
-    return (response.choices[0].message.content or '').strip()
+    content = response.choices[0].message.content or ''
+    # 思考過程が本文に含まれて返るプロバイダーもあるため取り除く
+    # （チャットテンプレートが <think> を付けて始める場合は </think> だけが出力される）
+    if '</think>' in content:
+        content = content.rsplit('</think>', 1)[1]
+    return content.strip()
 
 
 def update_synopsis(database_path: str):
@@ -645,12 +711,14 @@ def main():
     # runnerのログがルートロガー経由で二重に出力されないようにする
     logger.propagate = False
     logger.info('started.')
-    logger.info(f"Using translation server at: {TRANSLATE_SERVER_HOST} with protocol: {TRANSLATE_PROTOCOL}")
+    logger.info(f"Using translation server at: {translate_server_url()} with protocol: {TRANSLATE_PROTOCOL}"
+                + (f" model: {TRANSLATE_MODEL}" if TRANSLATE_PROTOCOL == 'openai' else ''))
+    logger.info(f"Using summary server at: {SUMMARY_SERVER_URL}" + (f" model: {SUMMARY_MODEL}" if SUMMARY_MODEL else ''))
     logger.info(f"チャンク同時翻訳数: {TRANSLATE_CONCURRENCY}")
     # 翻訳サーバーへの接続をテスト
     if not test_connection():
         logger.warning("翻訳サーバーへの接続に失敗しました。サーバーが起動しているか確認してください。")
-        logger.warning(f"接続先: http://{TRANSLATE_SERVER_HOST}")
+        logger.warning(f"接続先: {translate_server_url()}")
     else:
         logger.info("翻訳サーバーへの接続に成功しました。")
 
