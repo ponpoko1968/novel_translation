@@ -3,14 +3,20 @@
 英文の小説（Webページまたはテキスト）を日本語に翻訳し、Web UIで読んだり EPUB / Markdown として書き出したりする私的な翻訳・出版システムです。
 すべてのサービスを Docker Compose で起動します。
 
+入力にはコンテンツのURLか、原文のプレーンテキストを用います。入力にコンテンツのURLを用いた場合は、翻訳システム側でURLが示すページのコンテンツをスクレイピングしたテキストを翻訳します。
+
 ## 特徴
+
 時間のかかる長文翻訳を複数キューに登録し、進捗をまとめて管理できます。翻訳中に個々のタスクを見守る必要はありません。
 ローカルLLMを用いるため、外に出せないような機密性の高い内容の翻訳にも適しています。
 
 また、翻訳サービスを用いた場合より比較的低コストで翻訳が実現できます。
 
+翻訳処理にはPreferred Network社の翻訳特化型LLM、[plamo-3-translate](https://www.preferred.jp/ja/blog/tech/plamo-3-translate-product-release)を用いており、固有名詞など、翻訳対象となる文章に固有となる単語への訳語の対応を事前に指定することができます。
+
 翻訳・要約には、ローカル LLM の代わりに外部の OpenAI API 互換プロバイダーも利用できます。どちらか一方だけを外部に任せることもできます。外部利用時は本文がプロバイダーに送信され、利用量に応じて料金が発生します。外部プロバイダーとして別のマシンで動作するローカルLLMを用いることも出来ます。
 
+会員制コンテンツなど、認証を必要とするWebページのコンテンツを翻訳する場合は、付属のChromeExtensionを用いてブラウザから翻訳依頼を送信することができます。
 
 翻訳結果は縦書きのePub形式で書き出すことができるため、SendToKindleの機能を用いてKindle端末で読んだり、その他電子書籍ビューアで読むことができます。
 
@@ -19,7 +25,7 @@
 以下の環境で動かしています。
 
 | 項目 | 内容 |
-|------|------|
+| ------ | ------ |
 | ハードウェア | NVIDIA DGX Spark（GB10, aarch64, CPU/GPU 共有メモリ 128GB） |
 | OS | Ubuntu 24.04 LTS |
 | Docker | Docker Engine 29 / Docker Compose v5（`docker compose` コマンド） |
@@ -31,7 +37,7 @@
 ## 構成
 
 | サービス | ポート | 役割 | 起動条件 |
-|----------|--------|------|----------|
+| ---------- | -------- | ------ | ---------- |
 | `plamo-translate` | 8099 | 翻訳LLM。vLLM で `pfnet/plamo-3-translate-8b-NVFP4` を OpenAI 互換 API（Responses API）として提供 | profile `local-llm` / `plamo-translate` |
 | `summary-llm` | 8003 | 要約LLM。SGLang で `RadixArk/Qwen4-35B-A3B-NVFP4` を提供（あらすじ・登場人物情報の生成） | profile `local-llm` / `summary-llm` |
 | `api` | 5001 (→5000) | Flask の REST API。タスク管理、EPUB / Markdown 生成（Pandoc） | 常に |
@@ -90,7 +96,7 @@ task_runner は起動時と処理前に翻訳サーバー・要約サーバー�
    `.env.example` の主な任意項目:
 
    | 変数 | 内容 | 既定値 |
-   |------|------|--------|
+   | ------ | ------ | -------- |
    | `TRANSLATE_CONCURRENCY` | チャンクの同時翻訳数（`plamo-translate` の `--max-num-seqs` と揃える） | plamo-translate・外部プロバイダー使用時 4 |
    | `SUMMARY_MODEL` | 要約に使うモデル名 | サーバーの先頭のモデル |
    | `SUMMARY_MAX_INPUT_CHARS` | 要約に渡す本文の最大文字数 | 30000 |
@@ -131,7 +137,7 @@ docker compose up -d
 翻訳・要約に外部の LLM プロバイダーを使う場合は、ローカルの LLM サービスを起動する必要はありません。`.env` の `COMPOSE_PROFILES` で切り替えます。
 
 | `COMPOSE_PROFILES` | 起動するローカル LLM | 翻訳 | 要約 |
-|--------------------|----------------------|------|------|
+| -------------------- | ---------------------- | ------ | ------ |
 | `local-llm` | `plamo-translate`, `summary-llm` | ローカル | ローカル |
 | `plamo-translate` | `plamo-translate` | ローカル | 外部プロバイダー |
 | `summary-llm` | `summary-llm` | 外部プロバイダー | ローカル |
@@ -193,7 +199,7 @@ COMPOSE_PROFILES=
 ```
 
 | 変数 | 内容 |
-|------|------|
+| ------ | ------ |
 | `LLM_PROVIDER_API_KEY` | プロバイダーの API キー |
 | `TRANSLATE_API_URL` | 翻訳に使う API のベース URL。指定すると `/chat/completions` で翻訳し、`TRANSLATE_SERVER_HOST` は使われなくなる |
 | `TRANSLATE_MODEL` | 翻訳モデル名（既定 `plamo-3-translate`）。原文・訳文の言語と用語集は `chat_template_kwargs` で渡す |
@@ -250,7 +256,7 @@ python3 client/translate_client.py novel.txt --title "作品名" --author "著�
 API には `http://localhost:5001` で直接アクセスできます（Web UI からは Nginx 経由の `/api/`）。主なエンドポイント:
 
 | メソッド | パス | 内容 |
-|----------|------|------|
+| ---------- | ------ | ------ |
 | POST | `/enqueue` | URL を指定して翻訳を依頼 |
 | POST | `/enqueue-raw` | 本文を指定して翻訳を依頼 |
 | GET / DELETE | `/queue/tasks` | タスク一覧の取得 / 削除 |
