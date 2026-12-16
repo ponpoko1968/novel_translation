@@ -4,3 +4,4 @@ nltk_data/*
 hf_token.txt
 certs/
 graphify-out/
+api/fonts/*.ttf
