@@ -2,6 +2,5 @@
 data/*
 nltk_data/*
 hf_token.txt
-/api/fonts
 certs/
 graphify-out/
