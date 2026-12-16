@@ -26,6 +26,20 @@ LLM（翻訳・要約）もコンテナ内の vLLM / SGLang で動かすため�
 | `frontend` | 3443 (HTTPS), 3000 (→HTTPSへリダイレクト) | Vue 3 + Vuetify の Web UI を Nginx で配信。`/api/` を API へプロキシ | 常に |
 | `task_runner` | — | SQLite のタスクキューを1秒ごとに確認し、本文を最大500トークンのチャンクに分けて翻訳サーバーへ送る。`network_mode: host` | 常に |
 
+### 構成図
+
+翻訳・要約に使う LLM は、ローカル（GPU 上のコンテナ）か外部プロバイダーかを選べます（「ローカル LLM の起動の切り替え」を参照）。どちらでも、クライアント・`frontend`・`api`・`task_runner` の構成は同じです。
+
+**ローカルの LLM を使う場合**（`COMPOSE_PROFILES=local-llm`）
+
+![ローカルの LLM を使う場合の構成図](images/architecture-local.svg)
+
+**外部の LLM プロバイダーを使う場合**（`COMPOSE_PROFILES=` 空）
+
+![外部の LLM プロバイダーを使う場合の構成図](images/architecture-external.svg)
+
+翻訳だけ、または要約だけを外部プロバイダーにすることもできます。その場合は、ローカルに残した側の LLM だけが起動します。
+
 ### 処理の流れ
 
 1. Web UI・Chrome 拡張・CLI クライアントから URL または本文を送ると、API が SQLite にタスクを登録する（status=0）

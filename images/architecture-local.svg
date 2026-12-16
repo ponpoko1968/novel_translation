@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" font-family="'Noto Sans CJK JP', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="540" fill="#ffffff"/>
+
+  <!-- タイトル -->
+  <text x="20" y="32" font-size="18" font-weight="bold" fill="#222">ローカルの LLM を使う場合（COMPOSE_PROFILES=local-llm）</text>
+
+  <!-- Docker Compose ホスト -->
+  <rect x="200" y="55" width="740" height="465" rx="10" fill="#f4f8fc" stroke="#8fa9c8" stroke-width="1.5"/>
+  <text x="215" y="78" font-size="13" fill="#4a6fa5">Docker Compose（DGX Spark）</text>
+
+  <!-- クライアント -->
+  <text x="20" y="78" font-size="13" fill="#555">クライアント</text>
+  <rect x="20" y="95" width="150" height="46" rx="6" fill="#ffffff" stroke="#888"/>
+  <text x="95" y="123" font-size="14" text-anchor="middle" fill="#222">ブラウザ</text>
+  <rect x="20" y="214" width="150" height="38" rx="6" fill="#ffffff" stroke="#888"/>
+  <text x="95" y="238" font-size="14" text-anchor="middle" fill="#222">Chrome 拡張</text>
+  <rect x="20" y="262" width="150" height="38" rx="6" fill="#ffffff" stroke="#888"/>
+  <text x="95" y="286" font-size="14" text-anchor="middle" fill="#222">CLI クライアント</text>
+
+  <!-- frontend -->
+  <rect x="240" y="90" width="180" height="56" rx="6" fill="#ffffff" stroke="#4a6fa5" stroke-width="1.5"/>
+  <text x="330" y="114" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">frontend</text>
+  <text x="330" y="134" font-size="12" text-anchor="middle" fill="#555">Nginx + Vue 3　:3443</text>
+
+  <!-- api -->
+  <rect x="240" y="230" width="180" height="56" rx="6" fill="#ffffff" stroke="#4a6fa5" stroke-width="1.5"/>
+  <text x="330" y="254" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">api</text>
+  <text x="330" y="274" font-size="12" text-anchor="middle" fill="#555">Flask　:5001</text>
+
+  <!-- data -->
+  <rect x="240" y="380" width="180" height="64" rx="6" fill="#f3f3f3" stroke="#888" stroke-width="1.5"/>
+  <text x="330" y="404" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">data/</text>
+  <text x="330" y="424" font-size="12" text-anchor="middle" fill="#555">SQLite（タスク）</text>
+  <text x="330" y="439" font-size="12" text-anchor="middle" fill="#555">TinyDB（訳文）</text>
+
+  <!-- task_runner -->
+  <rect x="490" y="380" width="170" height="64" rx="6" fill="#ffffff" stroke="#4a6fa5" stroke-width="1.5"/>
+  <text x="575" y="406" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">task_runner</text>
+  <text x="575" y="428" font-size="12" text-anchor="middle" fill="#555">キューを1秒ごとに確認</text>
+
+  <!-- ローカル LLM（GPU） -->
+  <rect x="720" y="230" width="205" height="275" rx="8" fill="#fffaf2" stroke="#d08a2e" stroke-dasharray="6 4"/>
+  <text x="732" y="252" font-size="12" fill="#b06d14">GPU 上のローカル LLM</text>
+
+  <rect x="735" y="265" width="175" height="76" rx="6" fill="#fff4e5" stroke="#d08a2e" stroke-width="1.5"/>
+  <text x="822" y="289" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">plamo-translate</text>
+  <text x="822" y="308" font-size="12" text-anchor="middle" fill="#555">vLLM　:8099</text>
+  <text x="822" y="326" font-size="12" text-anchor="middle" fill="#555">翻訳（plamo-3-translate）</text>
+
+  <rect x="735" y="410" width="175" height="76" rx="6" fill="#fff4e5" stroke="#d08a2e" stroke-width="1.5"/>
+  <text x="822" y="434" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">summary-llm</text>
+  <text x="822" y="453" font-size="12" text-anchor="middle" fill="#555">SGLang　:8003</text>
+  <text x="822" y="471" font-size="12" text-anchor="middle" fill="#555">要約（Qwen4-35B-A3B）</text>
+
+  <!-- 矢印 -->
+  <g stroke="#555" stroke-width="1.5" fill="none">
+    <line x1="170" y1="118" x2="238" y2="118" marker-end="url(#arrow)"/>
+    <line x1="170" y1="233" x2="238" y2="250" marker-end="url(#arrow)"/>
+    <line x1="170" y1="281" x2="238" y2="268" marker-end="url(#arrow)"/>
+    <line x1="330" y1="146" x2="330" y2="228" marker-end="url(#arrow)"/>
+    <line x1="330" y1="288" x2="330" y2="378" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="488" y1="412" x2="422" y2="412" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <line x1="660" y1="398" x2="733" y2="312" marker-end="url(#arrow)"/>
+    <line x1="660" y1="428" x2="733" y2="445" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- 矢印のラベル -->
+  <text x="340" y="192" font-size="12" fill="#555">/api/ をプロキシ</text>
+  <text x="340" y="337" font-size="12" fill="#555">タスクを登録</text>
+  <text x="455" y="400" font-size="12" text-anchor="middle" fill="#555">読み書き</text>
+  <text x="672" y="345" font-size="12" fill="#555">翻訳</text>
+  <text x="672" y="459" font-size="12" fill="#555">要約</text>
+</svg>
