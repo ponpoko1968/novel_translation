@@ -247,6 +247,8 @@ python3 client/translate_client.py novel.txt --title "作品名" --author "著�
 
 `chrome_extension/` を Chrome の「パッケージ化されていない拡張機能を読み込む」で読み込むと、表示中のページから本文を抽出して API（`/enqueue-raw`）に送れます。ポップアップで API の URL を設定してください。
 
+<img src="images/chrome_extension.png" width="50%"></img>
+
 ### API
 
 API には `http://localhost:5001` で直接アクセスできます（Web UI からは Nginx 経由の `/api/`）。主なエンドポイント:
