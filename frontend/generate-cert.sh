@@ -2,6 +2,13 @@
 # 証明書が無ければ自己署名証明書を生成する（nginx公式イメージの /docker-entrypoint.d から実行される）
 set -e
 
+case "$(echo "${ENABLE_SSL:-true}" | tr '[:upper:]' '[:lower:]')" in
+    false|0|no|off)
+        echo "generate-cert.sh: ENABLE_SSL=${ENABLE_SSL} のため証明書の確認をスキップします"
+        exit 0
+        ;;
+esac
+
 CERT_DIR=/etc/nginx/certs
 CRT="$CERT_DIR/server.crt"
 KEY="$CERT_DIR/server.key"

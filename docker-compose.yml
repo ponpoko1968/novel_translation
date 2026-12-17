@@ -91,6 +91,8 @@ services:
       - "${HTTPS_PORT:-3443}:3443"
     environment:
       - TZ=Asia/Tokyo
+      # true: HTTPS(3443)で配信し、HTTP(3000)はHTTPSへリダイレクト / false: HTTP(3000)でそのまま配信
+      - ENABLE_SSL=${ENABLE_SSL:-true}
       # HTTP→HTTPSリダイレクト先のポート（ホスト側の公開ポート）
       - HTTPS_PORT=${HTTPS_PORT:-3443}
       # 自己署名証明書のSAN（カンマ区切り、IPアドレスも可）
