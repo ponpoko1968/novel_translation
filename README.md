@@ -41,7 +41,7 @@
 | `plamo-translate` | 8099 | 翻訳LLM。vLLM で `pfnet/plamo-3-translate-8b-NVFP4` を OpenAI 互換 API（Responses API）として提供 | profile `local-llm` / `plamo-translate` |
 | `summary-llm` | 8003 | 要約LLM。SGLang で `RadixArk/Qwen4-35B-A3B-NVFP4` を提供（あらすじ・登場人物情報の生成） | profile `local-llm` / `summary-llm` |
 | `api` | 5001 (→5000) | Flask の REST API。タスク管理、EPUB / Markdown 生成（Pandoc） | 常に |
-| `frontend` | 3443 (HTTPS), 3000 (→HTTPSへリダイレクト) | Vue 3 + Vuetify の Web UI を Nginx で配信。`/api/` を API へプロキシ | 常に |
+| `frontend` | 3443 (HTTPS), 3000 (→HTTPSへリダイレクト。`ENABLE_SSL=false` なら HTTP で配信) | Vue 3 + Vuetify の Web UI を Nginx で配信。`/api/` を API へプロキシ | 常に |
 | `task_runner` | — | SQLite のタスクキューを1秒ごとに確認し、本文を最大500トークンのチャンクに分けて翻訳サーバーへ送る。`network_mode: host` | 常に |
 
 ### 構成図
@@ -101,6 +101,7 @@ task_runner は起動時と処理前に翻訳サーバー・要約サーバー�
    | `SUMMARY_MODEL` | 要約に使うモデル名 | サーバーの先頭のモデル |
    | `SUMMARY_MAX_INPUT_CHARS` | 要約に渡す本文の最大文字数 | 30000 |
    | `TASK_PAGE_SIZE` | タスク一覧の1ページあたりの件数 | 20 |
+   | `ENABLE_SSL` | Web UI を HTTPS で配信するか（`false` なら <http://localhost:3000> で HTTP 配信し、証明書は不要） | true |
    | `HTTPS_PORT` | フロントエンドの HTTPS 公開ポート | 3443 |
    | `SSL_HOSTNAMES` | 自己署名証明書に入れるホスト名 / IP（カンマ区切り） | localhost |
    | `LOG_LEVEL` | task_runner のログレベル | INFO |
@@ -122,7 +123,7 @@ task_runner は起動時と処理前に翻訳サーバー・要約サーバー�
 
    Google Fonts の Noto Serif JP から取得してください。
 
-4. （任意）HTTPS の証明書を置く。`certs/server.crt` と `certs/server.key` があればそれを使い、無ければ起動時に `SSL_HOSTNAMES` 向けの自己署名証明書を生成して `certs/` に保存します。
+4. （任意）HTTPS の証明書を置く（`ENABLE_SSL=false` なら不要）。`certs/server.crt` と `certs/server.key` があればそれを使い、無ければ起動時に `SSL_HOSTNAMES` 向けの自己署名証明書を生成して `certs/` に保存します。
 
 ## 起動方法
 
@@ -220,6 +221,30 @@ docker compose up -d task_runner
 
 翻訳だけ、または要約だけを外部プロバイダーにすることもできます。その場合は `COMPOSE_PROFILES` を、ローカルで使う側の LLM（`plamo-translate` または `summary-llm`）にしてください。
 
+### Web UI の HTTPS / HTTP の切り替え
+
+Web UI を HTTPS で配信するか、HTTP のまま配信するかを `.env` の `ENABLE_SSL` で選べます。
+
+| `ENABLE_SSL` | 開く URL | 3000 番ポート | 証明書 |
+| ------ | ------ | ------ | ------ |
+| `true`（省略時） | <https://localhost:3443> | HTTPS へリダイレクト | 必要（`certs/` に無ければ自己署名証明書を生成） |
+| `false` | <http://localhost:3000> | そのまま Web UI を配信 | 不要 |
+
+```bash
+# .env
+ENABLE_SSL=false
+```
+
+LAN 内だけで使うなど、ブラウザの証明書警告を避けたいときは `false` が手軽です。ただし通信は暗号化されないので、外部のネットワークに公開する場合は `true` のまま使ってください。
+
+設定を変えたら frontend を作り直します。
+
+```bash
+docker compose up -d frontend
+```
+
+frontend は起動時に `ENABLE_SSL` を見て、Nginx の設定を `frontend/nginx/ssl.conf.template`（HTTPS 用）と `frontend/nginx/plain.conf.template`（HTTP 用）のどちらにするか選びます。どちらの場合も、画面の配信と `/api/` のプロキシの設定は共通の `frontend/nginx/app-locations.conf` を使います。
+
 ## 使い方
 
 ### Web UI
@@ -227,6 +252,7 @@ docker compose up -d task_runner
 - <https://localhost:3443>（または `SSL_HOSTNAMES` に設定したホスト名）
 - <http://localhost:3000> は HTTPS へリダイレクトされます
 - 自己署名証明書の場合はブラウザの警告を許可してください
+- `ENABLE_SSL=false` にした場合は <http://localhost:3000> を開きます（「Web UI の HTTPS / HTTP の切り替え」を参照）
 
 URL または本文を入力して翻訳を依頼し、タスク一覧から訳文の閲覧・EPUB / Markdown のダウンロードができます。
 

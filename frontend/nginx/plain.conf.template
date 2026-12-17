@@ -1,0 +1,7 @@
+# ENABLE_SSL=false のときの設定: HTTP（ポート3000）でそのまま配信する
+server {
+    listen 3000;
+    server_name _;
+
+    include /etc/nginx/snippets/app-locations.conf;
+}
