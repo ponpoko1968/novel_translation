@@ -22,11 +22,11 @@
 
 ## 動作環境
 
-以下の環境で動かしています。
+以下の環境で動作確認しています。
 
 | 項目 | 内容 |
 | ------ | ------ |
-| ハードウェア | NVIDIA DGX Spark（GB10, aarch64, CPU/GPU 共有メモリ 128GB） |
+| ハードウェア | NVIDIA DGX Spark（GB10, aarch64, CPU/GPU 共有メモリ 128GB）およびそのOEM/互換機 |
 | OS | Ubuntu 24.04 LTS |
 | Docker | Docker Engine 29 / Docker Compose v5（`docker compose` コマンド） |
 | 外部 LLM プロバイダー | OpenAI API 互換（`/models`・`/chat/completions` 対応）のエンドポイント、API キー、`task_runner` から接続できるネットワーク |
@@ -179,7 +179,7 @@ docker compose up -d
 
 ### 外部の LLM プロバイダーを使う
 
-翻訳・要約の一方または両方を、ローカルの LLM の代わりに外部の OpenAI API 互換プロバイダーで行えます。以下は HelloCloud（`https://api.router.hello.ai/v1`）で、翻訳に [plamo-3-translate](https://router.hello.ai/models/plamo-3-translate)、要約に [llm-jp-4.1-33b-thinking](https://router.hello.ai/models/llm-jp-4.1-33b-thinking) を使う設定例です。`.env` に次を書きます。
+翻訳・要約の一方または両方を、ローカルの LLM の代わりに外部の OpenAI API 互換プロバイダーで行えます。以下は ZDR Router（`https://api.router.hello.ai/v1`）で、翻訳に [plamo-3-translate](https://router.hello.ai/models/plamo-3-translate)、要約に [llm-jp-4.1-33b-thinking](https://router.hello.ai/models/llm-jp-4.1-33b-thinking) を使う設定例です。`.env` に次を書きます。
 
 ```bash
 # APIキー（翻訳・要約の両方のリクエストに Bearer として付ける）
@@ -214,11 +214,7 @@ COMPOSE_PROFILES=
 docker compose up -d task_runner
 ```
 
-起動すると、task_runner のログに接続先とモデル名が出ます。
-
-**API キーの誤りはすぐにはわかりません。** task_runner は、プロバイダーが動いているかを `/v1/models` への問い合わせで確かめています（ヘルスチェック）。ところが HelloCloud の `/v1/models` は、API キーがなくても正常に応答します。そのため、キーが間違っていてもヘルスチェックは通り、ログには「稼働中」と出ます。
-
-キーの誤りがわかるのは、実際に翻訳や要約を頼んだときです。プロバイダーが 401 エラーを返し、タスクはエラー（status 500）になります。タスクがエラーになったら、ログに「翻訳APIエラー: Error code: 401」のような行がないか確認してください。あれば、`.env` の `LLM_PROVIDER_API_KEY` が間違っています。
+起動すると、task_runner のログに接続先とモデル名が出ます[^1]。
 
 プロバイダーへの送信が 429（レート制限）や 5xx で失敗したときは、OpenAI SDK が間隔をあけて最大5回再試行します。外部プロバイダーでは本文がプロバイダーに送られ、トークン量に応じて料金がかかります。
 
@@ -304,3 +300,5 @@ docker compose build task_runner && docker compose up -d task_runner
 - **要約サーバーに接続できない**: `SUMMARY_SERVER_URL` が実際に起動している要約サーバー（`summary-llm` なら `http://localhost:8003/v1`）を指しているか確認してください。
 - **外部プロバイダーを使うタスクがエラーになる（ログに `Error code: 401` / `403`）**: API キーの誤りです。`.env` の `LLM_PROVIDER_API_KEY` を確認してください。ヘルスチェックはキーを確かめないため、キーが誤っていても「稼働中」と表示されます。`docker compose up -d task_runner` で起動し直さないと `.env` の変更は反映されません。
 - **GPU メモリ不足で LLM が起動しない**: 同じ GPU を使う別のコンテナやプロセスが動いていないか、`docker ps` や `nvidia-smi` で確認してください。
+
+[^1]: **注意：** API キーの誤りがすぐにはわからないケースがあります。 task_runner は、プロバイダーが動いているかを `/v1/models` への問い合わせで確かめています（ヘルスチェック）が、このAPIがAPIキーのチェックを行わないプロバイダーもあるためです。キーの誤りがわかるのは、実際に翻訳や要約を頼んだときです。プロバイダーが 401 エラーを返し、タスクはエラー（status 500）になります。タスクがエラーになったら、ログに「翻訳APIエラー: Error code: 401」のような行がないか確認してください。あれば、`.env` の `LLM_PROVIDER_API_KEY` が間違っています。
