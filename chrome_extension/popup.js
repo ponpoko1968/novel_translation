@@ -14,6 +14,36 @@ const glossarySummaryEl = document.getElementById("glossarySummary");
 const glossaryDetailsEl = document.getElementById("glossary");
 const clearGlossaryBtn = document.getElementById("clearGlossaryBtn");
 
+const targetTabId = Number(new URLSearchParams(location.search).get("tabId"));
+
+// コンテンツの高さに合わせてウインドウの高さを調整する（画面の高さが上限）
+let resizing = false;
+async function fitWindowHeight() {
+  if (resizing) return;
+  resizing = true;
+  try {
+    const chromeHeight = window.outerHeight - window.innerHeight;
+    // body の高さ（余白込み）。documentElement.scrollHeight は縮まないため使わない
+    const style = getComputedStyle(document.body);
+    const bodyHeight =
+      document.body.offsetHeight +
+      parseFloat(style.marginTop) +
+      parseFloat(style.marginBottom);
+    const wanted = bodyHeight + chromeHeight;
+    const maxHeight = screen.availHeight;
+    const win = await chrome.windows.getCurrent();
+    await chrome.windows.update(win.id, {
+      height: Math.min(Math.ceil(wanted), maxHeight),
+    });
+  } catch (e) {
+    // 調整に失敗しても動作には影響しない
+  } finally {
+    resizing = false;
+  }
+}
+new ResizeObserver(() => fitWindowHeight()).observe(document.body);
+glossaryDetailsEl.addEventListener("toggle", fitWindowHeight);
+
 // 用語集の入力欄の数
 const GLOSSARY_SIZE = 10;
 const glossaryInputs = [];
@@ -107,10 +137,8 @@ extractBtn.addEventListener("click", async () => {
   showStatus("抽出中...", "info");
 
   try {
-    const [tab] = await chrome.tabs.query({
-      active: true,
-      currentWindow: true,
-    });
+    // 抽出対象のタブ（ウインドウ生成時にクエリで渡される）
+    const tab = await chrome.tabs.get(targetTabId);
 
     // ReadabilityをページのコンテキストでIIFEとして注入・実行
     const results = await chrome.scripting.executeScript({
