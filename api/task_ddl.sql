@@ -26,6 +26,8 @@ CREATE TABLE task_queue (
 ALTER TABLE task_queue ADD COLUMN content TEXT;
 ALTER TABLE task_queue ADD COLUMN synopsis TEXT;
 ALTER TABLE task_queue ADD COLUMN external_key TEXT;
+-- 要約LLMで生成した日本語のあらすじ（task_runner が書き込む）
+ALTER TABLE task_queue ADD COLUMN translated_synopsis TEXT;
 
 -- タスクごとの用語集（翻訳時に原語→訳語の対応を翻訳モデルへ渡す）
 CREATE TABLE IF NOT EXISTS task_glossary (
