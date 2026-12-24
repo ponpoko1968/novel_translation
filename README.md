@@ -330,3 +330,12 @@ docker compose build task_runner && docker compose up -d task_runner
 - **GPU メモリ不足で LLM が起動しない**: 同じ GPU を使う別のコンテナやプロセスが動いていないか、`docker ps` や `nvidia-smi` で確認してください。
 
 [^1]: **注意：** API キーの誤りがすぐにはわからないケースがあります。 task_runner は、プロバイダーが動いているかを `/v1/models` への問い合わせで確かめています（ヘルスチェック）が、このAPIがAPIキーのチェックを行わないプロバイダーもあるためです。キーの誤りがわかるのは、実際に翻訳や要約を頼んだときです。プロバイダーが 401 エラーを返し、タスクはエラー（status 500）になります。タスクがエラーになったら、ログに「翻訳APIエラー: Error code: 401」のような行がないか確認してください。あれば、`.env` の `LLM_PROVIDER_API_KEY` が間違っています。
+
+## ライセンス
+
+このリポジトリのコードは [MIT License](LICENSE) で公開しています。ただし、次のものはこのライセンスの対象外で、それぞれの提供元のライセンスに従います。
+
+- **フォント:** EPUB に埋め込む Noto Serif JP は、利用者が Google Fonts から取得して `api/fonts/` に置くものです。リポジトリには含まれていません（SIL Open Font License 1.1）。
+- **LLM のモデル:** `plamo-3-translate`、`Qwen4` など、`docker compose` が Hugging Face から取得するモデルや、外部プロバイダー経由で使うモデルは、各モデルの提供元が定める利用条件に従います。
+- **Docker イメージと依存パッケージ:** vLLM、SGLang などのイメージや、`requirements.txt` と `package.json` のパッケージは、それぞれのライセンスに従います。
+- **翻訳する作品:** 翻訳する原文と、その訳文の著作権は、このライセンスとは関係なく原著作者などにあります。利用は私的な範囲にとどめ、掲載元の利用規約も守ってください。
