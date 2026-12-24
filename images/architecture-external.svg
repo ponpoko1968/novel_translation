@@ -49,12 +49,12 @@
   <!-- task_runner -->
   <rect x="490" y="380" width="170" height="64" rx="6" fill="#ffffff" stroke="#4a6fa5" stroke-width="1.5"/>
   <text x="575" y="406" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">task_runner</text>
-  <text x="575" y="428" font-size="12" text-anchor="middle" fill="#555">キューを1秒ごとに確認</text>
+  <text x="575" y="428" font-size="12" text-anchor="middle" fill="#555">キューを一定時間ごとに確認</text>
 
   <!-- 外部プロバイダー -->
   <rect x="740" y="250" width="200" height="236" rx="10" fill="#eef8f0" stroke="#3c8d5a" stroke-width="1.5"/>
-  <text x="840" y="276" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">HelloCloud</text>
-  <text x="840" y="294" font-size="11" text-anchor="middle" fill="#555">api.router.hello.ai/v1</text>
+  <text x="840" y="276" font-size="15" font-weight="bold" text-anchor="middle" fill="#222">外部LLMプロバイダー</text>
+  <text x="840" y="294" font-size="11" text-anchor="middle" fill="#555">llm router/v1</text>
 
   <rect x="755" y="312" width="170" height="56" rx="6" fill="#ffffff" stroke="#3c8d5a"/>
   <text x="840" y="336" font-size="13" font-weight="bold" text-anchor="middle" fill="#222">plamo-3-translate</text>
