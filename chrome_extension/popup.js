@@ -1,5 +1,6 @@
 const extractBtn = document.getElementById("extractBtn");
 const sendBtn = document.getElementById("sendBtn");
+const copyMdBtn = document.getElementById("copyMdBtn");
 const statusEl = document.getElementById("status");
 const formEl = document.getElementById("form");
 const titleInput = document.getElementById("title");
@@ -253,5 +254,57 @@ sendBtn.addEventListener("click", async () => {
     showStatus(`送信エラー: ${err.message}`, "error");
   } finally {
     sendBtn.disabled = false;
+  }
+});
+
+// タイトル・著者・URL・本文をMarkdownにする
+function buildMarkdown() {
+  const title = titleInput.value.trim();
+  const author = authorInput.value.trim();
+  const url = urlInput.value.trim();
+  const bodyContent = bodyContentInput.value.trim();
+
+  const lines = [`# ${title}`, ""];
+  if (author) lines.push(`- 著者: ${author}`);
+  if (url) lines.push(`- URL: ${url}`);
+  if (author || url) lines.push("");
+  lines.push(bodyContent, "");
+  return lines.join("\n");
+}
+
+// クリップボードにコピーする（Clipboard APIが使えない場合は execCommand で代替する）
+async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return;
+  } catch (e) {
+    // フォールバックへ
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const ok = document.execCommand("copy");
+  textarea.remove();
+  if (!ok) throw new Error("クリップボードにコピーできませんでした");
+}
+
+// Markdownをクリップボードにコピー
+copyMdBtn.addEventListener("click", async () => {
+  if (!titleInput.value.trim()) {
+    showStatus("タイトルは必須です", "error");
+    return;
+  }
+  if (!bodyContentInput.value.trim()) {
+    showStatus("先に本文を抽出してください", "error");
+    return;
+  }
+  try {
+    await copyToClipboard(buildMarkdown());
+    showStatus("Markdownをクリップボードにコピーしました", "success");
+  } catch (err) {
+    showStatus(`コピーエラー: ${err.message}`, "error");
   }
 });
