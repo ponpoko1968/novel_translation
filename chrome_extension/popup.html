@@ -138,6 +138,18 @@
       padding: 4px 10px;
       font-size: 12px;
     }
+    .skip-translation {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 10px 0 0;
+      font-weight: normal;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .skip-translation input {
+      margin: 0;
+    }
     .settings summary {
       font-size: 12px;
       cursor: pointer;
@@ -176,6 +188,11 @@
     <textarea id="bodyContent"></textarea>
 
     <div class="preview" id="preview"></div>
+
+    <label class="skip-translation" for="skipTranslation">
+      <input type="checkbox" id="skipTranslation">
+      翻訳しない（あらすじの生成だけ行い、原文のまま保存する）
+    </label>
 
     <div style="margin-top: 10px;">
       <button id="sendBtn">翻訳に送信</button>

@@ -14,6 +14,13 @@ const glossaryRowsEl = document.getElementById("glossaryRows");
 const glossarySummaryEl = document.getElementById("glossarySummary");
 const glossaryDetailsEl = document.getElementById("glossary");
 const clearGlossaryBtn = document.getElementById("clearGlossaryBtn");
+const skipTranslationInput = document.getElementById("skipTranslation");
+
+// 「翻訳しない」は毎回オフから始める（うっかり翻訳されないまま送らないよう、状態は保存しない）
+skipTranslationInput.checked = false;
+skipTranslationInput.addEventListener("change", () => {
+  sendBtn.textContent = skipTranslationInput.checked ? "送信（翻訳しない）" : "翻訳に送信";
+});
 
 const targetTabId = Number(new URLSearchParams(location.search).get("tabId"));
 
@@ -231,6 +238,7 @@ sendBtn.addEventListener("click", async () => {
     url: urlInput.value || undefined,
     synopsis: synopsisInput.value.trim() || undefined,
     glossary: glossary.length > 0 ? glossary : undefined,
+    skip_translation: skipTranslationInput.checked,
   };
 
   try {

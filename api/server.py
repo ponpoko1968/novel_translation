@@ -85,10 +85,18 @@ def get_json_db():
     return g.json_db
 
 
+def ensure_skip_translation_column(db):
+    """既存のデータベースに skip_translation 列が無ければ追加する"""
+    columns = [row[1] for row in db.execute("PRAGMA table_info(task_queue)")]
+    if columns and 'skip_translation' not in columns:
+        db.execute("ALTER TABLE task_queue ADD COLUMN skip_translation INTEGER NOT NULL DEFAULT 0")
+
+
 def startup_event(app):
     db = get_db()
     # 既存のデータベースにも用語集テーブルを作成する
     db.executescript(GLOSSARY_DDL)
+    ensure_skip_translation_column(db)
     db.commit()
     logging.debug("Database connection established")
 
@@ -120,6 +128,16 @@ def parse_glossary(data) -> list[dict]:
     if len(entries) > GLOSSARY_MAX_ENTRIES:
         raise ValueError(f'glossary has too many entries (max {GLOSSARY_MAX_ENTRIES})')
     return entries
+
+
+def parse_skip_translation(data) -> int:
+    """リクエストの skip_translation（翻訳しないなら true）を検証し、0/1 を返す。省略時は 0"""
+    value = data.get('skip_translation') if isinstance(data, dict) else None
+    if value is None:
+        return 0
+    if not isinstance(value, bool):
+        raise ValueError('skip_translation must be a boolean')
+    return 1 if value else 0
 
 
 def insert_glossary(db, task_id: str, entries: list[dict]):
@@ -160,6 +178,7 @@ POST /enqueue
     synopsis : あらすじ (任意)
     external_key : 外部キー (任意)
     glossary : 用語集 (任意) [{"source": 原語, "target": 訳語}, ...]
+    skip_translation : true なら翻訳せず、あらすじの生成だけ行う (任意, 既定 false)
   Response:
     task_id, nickname, external_key, message
 
@@ -172,6 +191,7 @@ POST /enqueue-raw
     url      : 参照URL (任意)
     synopsis : あらすじ (任意)
     glossary : 用語集 (任意) [{"source": 原語, "target": 訳語}, ...]
+    skip_translation : true なら翻訳せず、あらすじの生成だけ行う (任意, 既定 false)
   Response:
     task_id, nickname, message
 
@@ -426,11 +446,12 @@ def enqueue_task():
     synopsis = request.json.get('synopsis', None)
     try:
         glossary = parse_glossary(request.json)
+        skip_translation = parse_skip_translation(request.json)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     # タスクをデータベースに挿入
     insert_query = """
-    INSERT INTO task_queue (task_order, task_id, external_key, nickname, url, status, title, author, synopsis, scrape_method, created_at, updated_at, error)
+    INSERT INTO task_queue (task_order, task_id, external_key, nickname, url, status, title, author, synopsis, scrape_method, skip_translation, created_at, updated_at, error)
     VALUES ((SELECT COALESCE(MAX(task_order), 0) + 1 FROM task_queue), -- task_order
         ?, -- task_id
         ?, -- external_key
@@ -441,6 +462,7 @@ def enqueue_task():
         ?, -- author
         ?, -- synopsis
         0, -- scrape_method
+        ?, -- skip_translation
         CURRENT_TIMESTAMP, -- created_at
         CURRENT_TIMESTAMP, -- updated_at
         NULL -- error
@@ -450,7 +472,7 @@ def enqueue_task():
         task_id = str(uuid.uuid4())
         nickname = "-".join(coolname.generate(2))
         db.execute(insert_query,
-                   (task_id, external_key, nickname, text_url, title, author, synopsis))
+                   (task_id, external_key, nickname, text_url, title, author, synopsis, skip_translation))
         insert_glossary(db, task_id, glossary)
         db.commit()
         db.close()
@@ -477,12 +499,13 @@ def enqueue_raw():
                         "content, title, and author are required"}), 400
     try:
         glossary = parse_glossary(request.json)
+        skip_translation = parse_skip_translation(request.json)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
     # タスクをデータベースに挿入
     insert_query = """
-    INSERT INTO task_queue (task_order, task_id, nickname, author, title, synopsis, url, content, status, created_at, updated_at, scrape_method, error)
+    INSERT INTO task_queue (task_order, task_id, nickname, author, title, synopsis, url, content, status, created_at, updated_at, scrape_method, skip_translation, error)
     VALUES ((SELECT COALESCE(MAX(task_order), 0) + 1 FROM task_queue), -- task_order
         ?, -- task_id
         ?, -- nickname
@@ -495,6 +518,7 @@ def enqueue_raw():
         CURRENT_TIMESTAMP, -- created_at
         CURRENT_TIMESTAMP, -- updated_at
         1, -- scrape_method raw_text may be from book or other source
+        ?, -- skip_translation
         NULL -- error
     )
     """
@@ -503,7 +527,7 @@ def enqueue_raw():
         task_id = str(uuid.uuid4())
         nickname = "-".join(coolname.generate(2))
         db.execute(insert_query, (task_id, nickname,
-                   author, title, synopsis, url, content))
+                   author, title, synopsis, url, content, skip_translation))
         insert_glossary(db, task_id, glossary)
         db.commit()
         db.close()

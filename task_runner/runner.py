@@ -194,6 +194,27 @@ def load_glossary(database_path: str, task_id: str) -> List[Dict[str, str]]:
     return [{"source": source, "target": target} for source, target in rows]
 
 
+def ensure_skip_translation_column(database_path: str):
+    """既存のデータベースに skip_translation 列が無ければ追加する（api/task_ddl.sql と同じ定義）"""
+    conn = sqlite3.connect(database_path)
+    try:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(task_queue)")]
+        if columns and 'skip_translation' not in columns:
+            conn.execute("ALTER TABLE task_queue ADD COLUMN skip_translation INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def keep_original(text: str) -> List[Dict[str, Any]]:
+    """翻訳しないタスク用に、翻訳時と同じ単位で本文を区切り、訳文の代わりに原文を入れた結果を返す。
+    Web UI・EPUB・Markdown は translation を本文として表示するため、原文をそのまま入れておく"""
+    paragraphs = PARAGRAPH_SEPARATOR.split(text)
+    chunks = integrate_string(paragraphs, MAX_TOKENS)
+    texts = ['\n\n'.join(group) for group in chunks]
+    return [{"original": t, "translation": t, "error": None} for t in texts]
+
+
 def glossary_for_chunk(glossary: List[Dict[str, str]], chunk_text: str) -> List[Dict[str, str]]:
     """チャンクに原語が出現する用語だけに絞り込む（大文字小文字は区別しない）。
     無関係な用語を渡さないことで、入力トークンを節約し誤適用を防ぐ。"""
@@ -582,7 +603,7 @@ def check_queue(database_path: str, tinydb_path: str):
     # 本文があるタスクに加え、本文未取得のURL指定タスク（scrape_method=0）も対象にする。
     # 外部サイトへのアクセスはタスクの処理開始時に1件ずつ行い、連続アクセスを避ける
     cursor.execute(
-        'SELECT task_id,url,nickname,title, content, scrape_method FROM task_queue '
+        'SELECT task_id,url,nickname,title, content, scrape_method, skip_translation FROM task_queue '
         'WHERE status=0 AND (content IS NOT NULL OR (url IS NOT NULL AND scrape_method = 0)) '
         'order by task_order asc')
     row = cursor.fetchone()
@@ -599,6 +620,7 @@ def check_queue(database_path: str, tinydb_path: str):
         title = row[3] if row is not None else None
         content = row[4] if row is not None else None
         scrape_method = row[5] if row is not None else None
+        skip_translation = bool(row[6])
         logger.info(f"Task found: {nickname} - {title} ({url})")
         conn = sqlite3.connect(database_path)
         conn.execute(
@@ -624,6 +646,24 @@ def check_queue(database_path: str, tinydb_path: str):
                 conn.close()
                 conn = None
                 logger.info(f"Task {task_id} content updated from URL: {url}")
+
+            if skip_translation:
+                # 翻訳しないタスクは原文をそのまま結果として保存する（あらすじは update_synopsis で生成される）
+                result = keep_original(content)
+                jsondb = TinyDB(tinydb_path)
+                jsondb.insert({'url': url, 'nickname': nickname, 'task_id': task_id, 'title': title,
+                               'translations': result, 'skip_translation': True,
+                               'created_at': datetime.now(timezone.utc).isoformat()})
+                jsondb.close()
+                conn = sqlite3.connect(database_path)
+                conn.execute(
+                    'UPDATE task_queue SET status=200, progress=?, total=?, updated_at=current_timestamp WHERE task_id=?',
+                    (len(result), len(result), task_id))
+                conn.commit()
+                conn.close()
+                conn = None
+                logger.info(f"Task {nickname} は翻訳しない指定のため、原文を保存しました（{len(result)}チャンク）")
+                return
 
             glossary = load_glossary(database_path, task_id)
             if glossary:
@@ -755,6 +795,7 @@ def main():
         logger.info("翻訳サーバーへの接続に成功しました。")
 
     args = parse_args()
+    ensure_skip_translation_column(args.db_path)
     main_loop(args.db_path, args.json_db_path)
     logger.info('finished.')
 

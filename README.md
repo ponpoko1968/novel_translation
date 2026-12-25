@@ -280,6 +280,8 @@ python3 client/translate_client.py --fetch-url https://example.com/novel/1 \
 
 `chrome_extension/` を Chrome の「パッケージ化されていない拡張機能を読み込む」で読み込むと、表示中のページから本文を抽出して API（`/enqueue-raw`）に送れます。ポップアップで API の URL を設定してください。
 
+送信前に「翻訳しない」をオンにすると、翻訳せずにあらすじの生成だけを行います（「翻訳しないタスク」を参照）。このスイッチは毎回オフの状態で開きます。
+
 <img src="images/chrome_extension.png" width="50%"></img>
 
 ### API
@@ -296,6 +298,20 @@ API には `http://localhost:5001` で直接アクセスできます（Web UI �
 | GET | `/download_md/<task_id>` | Markdown をダウンロード |
 
 詳細は `api/openapi.yaml` を参照してください。
+
+### 翻訳しないタスク
+
+`/enqueue` と `/enqueue-raw` で `"skip_translation": true` を指定すると、そのタスクは翻訳しません（省略時は `false` で、これまで通り翻訳します）。
+
+- task_runner は本文を翻訳時と同じ単位に区切り、訳文の代わりに原文をそのまま結果として保存して、すぐに完了（status 200）にします
+- あらすじ（`translated_synopsis`）は通常のタスクと同じく要約LLMで日本語で生成されます
+- Web UI・EPUB・Markdown では本文が原文のまま表示されます
+- 指定は SQLite の `task_queue.skip_translation`（0/1）に保存されます。既存のデータベースには、API または task_runner の起動時に列が自動で追加されます
+
+```bash
+curl -X POST http://localhost:5001/enqueue-raw -H 'Content-Type: application/json' \
+  -d '{"title": "Title", "author": "Author", "content": "...", "skip_translation": true}'
+```
 
 ## データ
 

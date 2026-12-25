@@ -99,6 +99,10 @@ paths:
                   type: string
                 glossary:
                   $ref: '#/components/schemas/Glossary'
+                skip_translation:
+                  type: boolean
+                  default: false
+                  description: true なら翻訳せず、あらすじの生成だけ行う（結果には原文がそのまま入る）
       responses:
         '200':
           description: タスク登録成功
@@ -156,6 +160,10 @@ paths:
                   type: string
                 glossary:
                   $ref: '#/components/schemas/Glossary'
+                skip_translation:
+                  type: boolean
+                  default: false
+                  description: true なら翻訳せず、あらすじの生成だけ行う（結果には原文がそのまま入る）
       responses:
         '200':
           description: タスク登録成功
@@ -253,6 +261,9 @@ paths:
                         translated_synopsis:
                           type: string
                           nullable: true
+                        skip_translation:
+                          type: integer
+                          description: 1 なら翻訳しないタスク
 
     delete:
       summary: タスク削除
