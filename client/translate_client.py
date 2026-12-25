@@ -4,6 +4,7 @@
 import argparse
 import json
 import sys
+import urllib.parse
 import urllib.request
 import urllib.error
 
@@ -47,10 +48,21 @@ def main():
     parser = argparse.ArgumentParser(
         description="テキストファイルを読み込み、翻訳APIに依頼を送信する"
     )
-    parser.add_argument("file_path", help="原文テキストファイルのパス（'-'で標準入力から読み込み）")
-    parser.add_argument("--title", required=True, help="作品タイトル")
-    parser.add_argument("--author", required=True, help="著者名")
-    parser.add_argument("--url", default=None, help="元のURL")
+    parser.add_argument(
+        "file_path",
+        nargs="?",
+        default=None,
+        help="原文テキストファイルのパス（'-'で標準入力から読み込み）。--fetch-url を使うときは指定しない",
+    )
+    parser.add_argument(
+        "--fetch-url",
+        default=None,
+        metavar="URL",
+        help="原文のURL。指定すると、本文は送らずURLだけを送り、ページの取得と翻訳をサーバー側に任せる（/enqueue）",
+    )
+    parser.add_argument("--title", default=None, help="作品タイトル（ファイル指定時は必須。--fetch-url では省略するとページから取得）")
+    parser.add_argument("--author", default=None, help="著者名（ファイル指定時は必須。--fetch-url では省略可）")
+    parser.add_argument("--url", default=None, help="元のURL（ファイル指定時の参照用。--fetch-url とは同時に指定できない）")
     parser.add_argument("--synopsis", default=None, help="あらすじ")
     parser.add_argument(
         "--term",
@@ -73,23 +85,39 @@ def main():
     )
     args = parser.parse_args()
 
-    # テキストを読み込む
-    try:
-        if args.file_path == "-":
-            content = sys.stdin.read()
-        else:
-            with open(args.file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-    except FileNotFoundError:
-        print(f"エラー: ファイルが見つかりません: {args.file_path}", file=sys.stderr)
-        sys.exit(1)
-    except Exception as e:
-        print(f"エラー: 読み込みに失敗しました: {e}", file=sys.stderr)
-        sys.exit(1)
+    # 入力の組み合わせを確認する
+    if args.fetch_url is not None:
+        if args.file_path is not None:
+            parser.error("--fetch-url とファイルパスは同時に指定できません")
+        if args.url is not None:
+            parser.error("--fetch-url と --url は同時に指定できません")
+        if not urllib.parse.urlparse(args.fetch_url).scheme in ("http", "https"):
+            parser.error("--fetch-url には http:// または https:// で始まるURLを指定してください")
+    else:
+        if args.file_path is None:
+            parser.error("ファイルパスか --fetch-url のどちらかを指定してください")
+        if not args.title or not args.author:
+            parser.error("ファイルを指定するときは --title と --author が必要です")
 
-    if not content.strip():
-        print("エラー: 入力が空です", file=sys.stderr)
-        sys.exit(1)
+    # テキストを読み込む（URL指定のときは本文を送らない）
+    content = None
+    if args.fetch_url is None:
+        try:
+            if args.file_path == "-":
+                content = sys.stdin.read()
+            else:
+                with open(args.file_path, "r", encoding="utf-8") as f:
+                    content = f.read()
+        except FileNotFoundError:
+            print(f"エラー: ファイルが見つかりません: {args.file_path}", file=sys.stderr)
+            sys.exit(1)
+        except Exception as e:
+            print(f"エラー: 読み込みに失敗しました: {e}", file=sys.stderr)
+            sys.exit(1)
+
+        if not content.strip():
+            print("エラー: 入力が空です", file=sys.stderr)
+            sys.exit(1)
 
     # 用語集を構築（ファイル → --term の順。同じ原語は後から指定したものを優先）
     glossary = []
@@ -109,20 +137,29 @@ def main():
     glossary = list(merged.values())
 
     # リクエストボディを構築
-    payload = {
-        "content": content,
-        "title": args.title,
-        "author": args.author,
-    }
-    if args.url is not None:
-        payload["url"] = args.url
+    if args.fetch_url is not None:
+        payload = {"url": args.fetch_url}
+        if args.title:
+            payload["title"] = args.title
+        if args.author:
+            payload["author"] = args.author
+        endpoint_path = "/enqueue"
+    else:
+        payload = {
+            "content": content,
+            "title": args.title,
+            "author": args.author,
+        }
+        if args.url is not None:
+            payload["url"] = args.url
+        endpoint_path = "/enqueue-raw"
     if args.synopsis is not None:
         payload["synopsis"] = args.synopsis
     if glossary:
         payload["glossary"] = glossary
 
     # APIに送信
-    endpoint = f"{args.api_url.rstrip('/')}/enqueue-raw"
+    endpoint = f"{args.api_url.rstrip('/')}{endpoint_path}"
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         endpoint,

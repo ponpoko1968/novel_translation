@@ -269,6 +269,13 @@ python3 client/translate_client.py novel.txt --title "作品名" --author "著�
 - `--term '原語=訳語'`（複数可）や `--glossary FILE`（`.json` またはタブ区切り）で用語集を指定すると、各チャンクに含まれる語だけが plamo-3-translate に渡されます
 - `-` を指定すると標準入力から読み込みます
 
+原文のURLだけを送り、ページの取得と翻訳をサーバー側に任せることもできます（Web UI の URL 指定と同じ `/enqueue` を使います）。この場合、`--title` と `--author` は省略できます。
+
+```bash
+python3 client/translate_client.py --fetch-url https://example.com/novel/1 \
+  --term "Harry=ハリー"
+```
+
 ### Chrome 拡張
 
 `chrome_extension/` を Chrome の「パッケージ化されていない拡張機能を読み込む」で読み込むと、表示中のページから本文を抽出して API（`/enqueue-raw`）に送れます。ポップアップで API の URL を設定してください。
